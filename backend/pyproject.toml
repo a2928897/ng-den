@@ -10,11 +10,14 @@ dependencies = [
     "pydantic-settings>=2.5",
     "google-cloud-secret-manager>=2.20",
     "pillow>=11",
+    "argon2-cffi>=25.1.0",
+    "pyjwt>=2.9",
 ]
 
 [project.scripts]
 ng-den-backend = "ng_den.main:run"
 ng-den-admin = "ng_den.cli:main"
+family-admin = "ng_den.family_admin:main"
 
 [dependency-groups]
 dev = [

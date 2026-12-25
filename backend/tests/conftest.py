@@ -120,6 +120,9 @@ def settings(tmp_path: Path) -> Settings:
         archive_watch_enabled=False,
         archive_after_ingest=False,
         archive_min_age_sec=0,
+        jwt_secret="test-jwt-secret-not-for-production",
+        member_cache_ttl_sec=0,
+        interaction_summary_cache_ttl_sec=0,
     )
 
 
