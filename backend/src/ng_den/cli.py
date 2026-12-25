@@ -1,10 +1,11 @@
-"""Owner admin CLI for managing Ingestion Gateway agent keys.
+"""Owner admin CLI for ingestion keys and Inbox archival.
 
 Usage (from ``backend/``)::
 
     uv run python -m ng_den.cli agents create --handle shaolin --name "Shaolin" --source meta-muse
     uv run python -m ng_den.cli agents list
     uv run python -m ng_den.cli agents revoke agt_01...
+    uv run python -m ng_den.cli archive
 """
 
 from __future__ import annotations
@@ -21,9 +22,10 @@ from ng_den.agents import (
     OneDriveAgentRegistryStore,
     new_agent_record,
 )
+from ng_den.archive import ArchiveJob
 from ng_den.config import Settings
 from ng_den.main import build_token_store
-from ng_den.onedrive import GRAPH_BASE_URL, MicrosoftAuthService, OneDriveAdapter
+from ng_den.onedrive import GRAPH_BASE_URL, MicrosoftAuthService, OneDriveAdapter, NotAuthorizedError
 
 
 async def _run_agents(args: argparse.Namespace) -> int:
@@ -95,9 +97,43 @@ async def _run_agents(args: argparse.Namespace) -> int:
     return 2
 
 
+async def _run_archive() -> int:
+    settings = Settings()
+    if not settings.is_configured:
+        print("Error: MS_CLIENT_ID / MS_CLIENT_SECRET not configured in .env", file=sys.stderr)
+        return 1
+
+    store = build_token_store(settings)
+    if not store.has_token:
+        print("Error: OneDrive is not connected. No refresh token is available.", file=sys.stderr)
+        return 1
+
+    async with httpx.AsyncClient(base_url=GRAPH_BASE_URL, timeout=120.0) as client:
+        auth = MicrosoftAuthService(settings, store, client)
+        adapter = OneDriveAdapter(auth, client)
+        try:
+            result = await ArchiveJob(adapter, settings.normalized_root).run()
+        except NotAuthorizedError as exc:
+            print(f"Error: {exc.message}", file=sys.stderr)
+            return 1
+
+    print(f"archived: {len(result.archived)}")
+    print(f"reused:   {len(result.reused)}")
+    print(f"skipped:  {len(result.skipped)}")
+    print(f"errors:   {len(result.errors)}")
+    for item in result.archived + result.reused:
+        label = "reused" if item.get("reused") else "archived"
+        print(f"  {label} {item['contentId']}  {item['inboxPath']}")
+    for item in result.errors:
+        print(f"  error {item['path']}: {item['reason']}")
+    return 1 if result.errors else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ai-ebook-admin", description="ng-den owner admin CLI")
+    parser = argparse.ArgumentParser(prog="ng-den-admin", description="ng-den owner admin CLI")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("archive", help="Validate Inbox items and archive them into Content and Catalog")
 
     agents = sub.add_parser("agents", help="Manage Ingestion Gateway agent keys")
     a_sub = agents.add_subparsers(dest="action", required=True)
@@ -122,6 +158,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "agents":
         return asyncio.run(_run_agents(args))
+    if args.command == "archive":
+        return asyncio.run(_run_archive())
     return 2
 
 
