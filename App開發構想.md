@@ -1,0 +1,1171 @@
+# 個人 AI 數位知識與電子書平台：整體架構規劃 V2.3
+
+> Personal AI Knowledge Platform（261217 電子書 App）
+> 本文可作為後續 **V3 架構設計、技術規格制定，以及交給 Grok Build 開發的基礎文件**。
+> **V2.2 變更重點**：取消 GitHub 內容中轉站，改以 OneDrive 作為資料倉儲與資料庫；Meta Muse 經 Microsoft Graph、Grok Bot 經原生 OneDrive 連線，直接寫入內容。
+> **V2.3 變更重點**：
+> 1. 前端確定採用 **Angular 22（最新穩定版）**，以 **Angular CLI MCP Server** 作為 AI 開發的標準工具鏈，並遵循官方最新最佳實踐（8.1、第十一章）
+> 2. 新增「**接近原生 App 的流暢操作體驗**」設計規範與效能指標（8.4）
+> 3. UI 採用 **Angular Material 3 + Angular Aria**，並提供**主題色與明暗模式切換**（8.5、8.6）
+> 4. 新增「**圖片說明與互動（點讚、留言）資料模型**」，定義圖片、說明檔與互動紀錄的關聯方式（第六章）
+> 5. 互動功能**開放多位家庭成員使用**：新增成員與角色權限模型（6.8）、成員登入與 OneDrive 存取分離的身分驗證設計（9.2），個人資料（偏好、書籤、閱讀進度）改為每位成員各自一份
+
+## 核心定位
+
+以 **Angular PWA** 為前端、**OneDrive** 為資料倉儲與資料庫、**FastAPI** 為後端的個人化知識閱讀平台。內容由擁有者經營，**家庭成員可共同閱讀、點讚與留言**。
+原則：低成本、長期維護、模組化擴充、**接近原生 App 的流暢體驗**。整合 AI 每日產生的技術文章、圖片與個人知識素材，提供跨裝置、可搜尋、可分類、可互動、具備離線能力的閱讀體驗。
+
+**OneDrive** 同時承擔兩種角色：
+- **資料倉儲（Data Warehouse）**：保存 Markdown 文章、圖片、圖片說明等原始內容
+- **資料庫（Database）**：保存 JSON Catalog／索引、UserData（含點讚與留言）、系統狀態
+
+**GitHub** 用於應用程式開發與託管：原始碼、GitHub Pages 靜態部署、GitHub Actions CI。正式內容、Catalog 與系統狀態一律存放於 OneDrive。
+
+---
+
+## 一、產品願景與設計原則
+
+### 1.1 產品定位
+
+不是單純的 Markdown Viewer，也不是一次性的 Side Project，而是長期經營的 **Personal Knowledge & Learning Platform**。
+
+主要用途：
+1. **技術知識閱讀**：瀏覽 AI 每日整理的技術性 Markdown 文章
+2. **圖片閱讀與管理**：插圖、角色圖與照片；每張圖片附帶一組說明
+3. **圖片互動**：家庭成員在圖片下方點讚、留言、回覆，彼此交流觀點
+4. **知識分類**：多層 Tag、日期、主題與來源
+5. **個人化學習**：持續累積技術知識庫
+6. **跨裝置閱讀**：手機、平板、電腦，安裝後以接近原生 App 的方式操作
+7. **長期功能擴充**：EPUB、PDF、筆記、書籤等
+
+AI 的職責是**產生內容**，不是在閱讀時進行 RAG 問答（此界線已確認）。
+
+### 1.2 七項核心設計原則
+
+| 原則 | 說明 |
+|---|---|
+| Cost Efficiency | 優先利用既有 Microsoft 365 Personal 1TB OneDrive |
+| Long-term Maintainability | 重視架構品質、模組邊界與長期維運 |
+| Modular Architecture | 功能獨立、介面明確，避免高度耦合 |
+| Content Independence | 內容更新不需要重新部署 App |
+| Incremental Synchronization | 只處理變更資料，降低 API 與運算成本 |
+| Extensibility | 預留未來內容格式與功能擴充能力 |
+| Native-like Experience | 本機優先（Local-first）：畫面先由本地資料呈現，網路只負責背景同步；操作立即回饋，不讓使用者等待 OneDrive |
+
+使用 Grok Build + Grok 開發，需建立明確的 **AI Agent Coding Rules**，並透過 **Angular CLI MCP Server** 讓 AI 取得與專案版本一致的 Angular 最佳實踐（見第十一章）。
+
+---
+
+## 二、整體技術架構
+
+| 架構層 | 技術 | 主要責任 | 狀態 |
+|---|---|---|---|
+| AI Content Generation | Meta Muse / Grok Bot | 每日產生文章、圖片與圖片說明 | 已決定 |
+| Content Ingestion | Meta Muse（Microsoft Graph）／Grok Bot（原生 OneDrive） | AI Agent 直接寫入 OneDrive | 已決定 |
+| Backend Framework | Python FastAPI | API、內容索引、Catalog 與互動資料管理 | 已決定 |
+| Backend Hosting | Google Cloud Run | 無伺服器後端執行環境 | 已決定 |
+| Data Warehouse & Database | OneDrive Personal 1TB | 原始內容、JSON Catalog、UserData、系統狀態 | 已決定 |
+| Storage API | Microsoft Graph | OneDrive 檔案存取與 Delta 變更偵測 | 待 PoC |
+| Content Index | JSON Catalog（存放於 OneDrive） | 內容目錄與 Metadata；以 JSON 作為資料庫 | 已決定方向 |
+| Frontend Framework | Angular 22.x + TypeScript（strict） | 使用者介面；Standalone、Signals、Zoneless | 已決定 |
+| UI Components | Angular Material 3（22.x） | 預製樣式元件與主題系統 | 已決定 |
+| Accessible Primitives | Angular Aria（`@angular/aria` 22.x） | 自訂樣式互動元件的無障礙行為 | 已決定 |
+| AI Dev Tooling | Angular CLI MCP Server | AI 取得最佳實踐、查文件、建置、測試 | 已決定 |
+| Frontend Hosting | GitHub Pages | PWA 靜態部署 | 規劃中 |
+| Offline Storage | IndexedDB + Cache Storage | 離線目錄、內容、互動紀錄與寫入佇列 | 規劃中 |
+| PWA | Angular Service Worker | 安裝、離線資源快取、版本更新 | 規劃中 |
+| Unit Test | Vitest（Angular CLI 預設） | 前端單元測試 | 已決定 |
+| E2E Test | Playwright | 端對端與效能回歸測試 | 已決定 |
+| Authentication（OneDrive） | Microsoft OAuth 2.0（擁有者） | Backend 存取 OneDrive | 待 PoC |
+| Authentication（成員） | Microsoft Entra ID + MSAL Browser | 家庭成員登入 App | 待 PoC |
+
+> 版本基準：撰寫時 npm 最新穩定版為 `@angular/core` 22.3.4、`@angular/material`／`@angular/cdk`／`@angular/aria` 22.3.5、`@angular/cli` 22.3.2。專案建立時以當下最新穩定版為準，之後跟隨 `ng update` 每半年升級一次主版本。
+
+### 程式碼託管與內容儲存的界線
+
+| 用途 | 放置位置 | 說明 |
+|---|---|---|
+| 應用程式原始碼 | GitHub Repository | Angular、FastAPI 與相關工程文件 |
+| PWA 靜態部署 | GitHub Pages | 僅部署前端建置產物 |
+| 程式碼測試與 CI | GitHub Actions | 單元測試、契約測試、E2E |
+| 文章、圖片、圖片說明、Catalog、UserData、系統狀態 | OneDrive | 唯一內容與資料來源 |
+
+GitHub Repository 中可保留開發用範例或測試夾具，但正式閱讀內容一律以 OneDrive 為準。
+
+### 明確不採用的技術
+
+RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、PostgreSQL、NgModules、Zone.js、NgRx（以 Signals 取代）、Tailwind 等第二套樣式系統（以 Material 3 Design Tokens 為唯一樣式來源）。
+
+> 並非技術上不可行，而是**目前的功能需求沒有足夠理由承擔額外的開發與維運成本**。OneDrive 上的 JSON Catalog 已足以擔任本平台的資料庫；Angular 內建的 Signals 已足以管理前端狀態。
+
+---
+
+## 三、整體資料流
+
+### 3.1 AI 內容生產與歸檔
+
+**Meta Muse（Graph API）／Grok Bot（OneDrive）→ OneDrive**
+
+1. Meta Muse 或 Grok Bot 每日產生 Markdown、圖片，以及對應的 sidecar Metadata（圖片必須附帶說明，格式見 6.3）
+2. Meta Muse 透過 Microsoft Graph、Grok Bot 透過原生 OneDrive 連線，將內容直接寫入 OneDrive `/Inbox`
+3. Cloud Run 以 Microsoft Graph Delta API（或定期檢查 `/Inbox`）偵測新增與變更
+4. Backend 驗證檔案完整性與 sidecar 必填欄位，識別新增、修改、刪除的內容
+5. Backend 指派穩定 Content ID，將通過驗證的內容寫入或移至 OneDrive `/Content`，並產生縮圖、顯示尺寸圖、尺寸資訊與佔位色等衍生資料
+6. OneDrive 回傳檔案識別資訊（`itemId`、`eTag`）
+7. Backend 更新對應的 JSON Catalog
+8. 更新同步狀態，並在確認歸檔成功後清理已處理的 `/Inbox` 項目
+
+**AI Agent 的定位**：內容生產者與 OneDrive 直接寫入者。Meta Muse 使用 Microsoft Graph 存取 OneDrive；Grok Bot 使用原生 OneDrive 連線。
+
+**OneDrive 的定位**：同時是 **Data Warehouse** 與 **Database**。永久保存 Markdown、圖片、圖片說明、未來支援的內容，並以 JSON 保存 Catalog、UserData 與系統狀態。OneDrive 是唯一真相來源（Single Source of Truth）。
+
+**Backend 的定位**：負責偵測 OneDrive 變更、驗證與索引、產生衍生媒體、更新 JSON Catalog、寫入互動紀錄，以及維護同步狀態。
+
+建議 AI Agent 先寫入 `/Inbox`，待 Backend 完成驗證與編目後再進入 `/Content`。若後續確認 Agent 可穩定寫入完整且符合命名規範的內容，仍可評估改為直接寫入 `/Content`；無論採用哪一種路徑，Catalog 與系統狀態都只由 Backend 更新。
+
+### 3.2 使用者閱讀流程（Local-first）
+
+**Angular PWA →（本地快取）→ FastAPI → OneDrive**
+
+1. Service Worker 直接從快取提供 App Shell，畫面立即出現（不等網路）
+2. 從 IndexedDB 讀取上次的 Manifest、Catalog 與互動摘要，**立即渲染清單**
+3. 背景檢查是否存在新版 Manifest；有變更才下載差異的年度 Catalog
+4. 新資料抵達後以 Signals 局部更新畫面，不整頁重繪、不跳動捲動位置
+5. 使用者點選內容時，優先使用本地快取；未快取時才經 Backend 透過 Microsoft Graph 取得
+6. Angular 顯示 Markdown 或圖片（含說明、點讚與留言）
+7. 視快取政策保存內容供離線閱讀
+
+**不一定每次閱讀都必須重新向 OneDrive 下載內容**，這是離線架構與流暢體驗的核心。
+
+### 3.3 使用者互動流程（點讚、留言）
+
+**Angular（樂觀更新）→ IndexedDB Outbox → FastAPI → OneDrive `/UserData/Interactions`**
+
+1. 使用者點讚或送出留言，畫面**立即**反映結果（Optimistic UI）
+2. 該操作以帶有唯一 `opId` 的紀錄寫入 IndexedDB 寫入佇列（Outbox）
+3. 有網路時背景送出至 Backend；離線時保留，待恢復連線、App 回到前景時自動重送
+4. Backend 以 `opId` 確保冪等，使用 `eTag`／`If-Match` 寫入 OneDrive 互動檔
+5. 成功後以伺服器回傳的版本取代本地暫存；失敗且不可重試時回滾畫面並以 Snackbar 告知
+
+詳細資料模型見第六章。
+
+### 3.4 內容搜尋流程
+
+目前以傳統索引為主：標題搜尋、Tag 搜尋、日期篩選、內容類型篩選、來源篩選；圖片可搜尋標題與簡短說明（caption）。未來可增加 Markdown 與圖片完整說明的全文搜尋。不需要 LLM 或 RAG。第一階段直接搜尋 Angular 已載入的 Catalog；未來需跨年度全文搜尋再建立獨立搜尋索引。
+
+---
+
+## 四、OneDrive 儲存架構
+
+使用 Microsoft 365 Personal + OneDrive 1TB。OneDrive 同時作為資料倉儲與資料庫：原始內容、JSON Catalog、UserData、系統狀態全部存放於此。
+
+### 4.1 建議目錄架構
+
+```text
+/PersonalKnowledgePlatform
+│
+├── /Inbox
+│   ├── /meta-muse
+│   │   └── /2026-12-24
+│   │       ├── article-slug.md
+│   │       ├── article-slug.meta.json
+│   │       ├── sunset-temple.png
+│   │       └── sunset-temple.meta.json      ← 圖片說明 sidecar（必填）
+│   └── /grok-bot
+│       └── /2026-12-24
+│           ├── article-slug.md
+│           └── article-slug.meta.json
+│
+├── /Content
+│   ├── /Articles
+│   │   └── /2026
+│   │       └── /12
+│   │           ├── art_01JFX8….md
+│   │           └── art_01JFX8….meta.json
+│   │
+│   └── /Images
+│       └── /2026
+│           └── /12
+│               └── /img_01JFX7…              ← 每張圖片一個資料夾，以 Content ID 命名
+│                   ├── original.png          ← 原圖（保留原始格式）
+│                   ├── display.webp          ← 顯示用（長邊 1600px）
+│                   ├── thumb.webp            ← 縮圖（長邊 480px）
+│                   └── meta.json             ← 圖片說明與 Metadata
+│
+├── /Catalog
+│   ├── manifest.json
+│   ├── articles-2026.json
+│   └── images-2026.json
+│
+├── /UserData
+│   ├── members.json                           ← 家庭成員名單、角色、登入身分對應
+│   ├── /Users
+│   │   └── /usr_01JFZ3…                      ← 每位成員一個資料夾
+│   │       ├── preferences.json               ← 含主題設定
+│   │       ├── bookmarks.json
+│   │       └── reading-progress.json
+│   └── /Interactions                          ← 所有成員共用
+│       ├── interaction-summary-2026.json      ← 各內容的點讚數、留言數摘要
+│       └── /2026
+│           └── img_01JFX7….json              ← 單一內容的點讚與留言
+│
+└── /System
+    ├── ingestion-state.json
+    ├── delta-token.json
+    └── sync-history.json
+```
+
+這是建議的邏輯結構，正式目錄與命名仍可調整。年份資料夾一律依內容的 `createdAt` 決定，之後不再搬移。
+
+### 4.2 寫入責任與並行控制
+
+| 路徑 | 寫入者 | 說明 |
+|---|---|---|
+| `/Inbox` | Meta Muse、Grok Bot | AI Agent 唯一允許寫入的內容入口 |
+| `/Content` | Backend | 驗證通過後的正式內容；Agent 不直接改寫已編目檔案 |
+| `/Catalog` | Backend | JSON 資料庫；前端與 Agent 皆不可直接覆寫 |
+| `/UserData/members.json` | Backend（僅擁有者／管理員操作） | 成員名單與角色 |
+| `/UserData/Users/{userId}` | Backend（代表該成員） | 個人偏好、書籤、閱讀進度；需處理同一成員跨裝置同時更新 |
+| `/UserData/Interactions` | Backend（代表各成員） | 點讚與留言；多位成員可能同時寫入同一檔案 |
+| `/System` | Backend | Delta Token、匯入狀態、同步歷史 |
+
+並行與衝突處理原則：
+- 不同 Agent 寫入各自的 `/Inbox/{source}/{date}/` 路徑，降低互相覆蓋的機率
+- 同一路徑若可能被重複提交，檔名應包含穩定 Content ID 或日期＋slug，避免無意義的重複檔
+- Backend 更新 Catalog、UserData、System 時使用 OneDrive `eTag`／`If-Match`，衝突時重新讀取、重新套用操作後再寫入
+- 未完成上傳的檔案不得進入 Catalog；Backend 應以檔案大小穩定、必要 sidecar Metadata 齊全作為可處理條件
+- `/Inbox` 項目僅在內容已寫入 `/Content` 且 Catalog 更新成功後才清理
+- 互動資料**依內容分檔**（一張圖片一個互動檔），把衝突範圍縮小到「同一張圖片被多位成員同時操作」
+- 家庭成員**永遠不會直接取得 OneDrive 存取權**；所有寫入都經 Backend 驗證身分與權限後，以擁有者授權代為寫入
+
+---
+
+## 五、JSON Catalog：核心索引設計
+
+核心想法：**OneDrive 是唯一真相來源；JSON Catalog 是存放在 OneDrive 上的資料庫與內容索引。以年度為單位分割，使用增量更新，前端按需載入。**
+
+Catalog 不保存文章或圖片本體，也不保存完整的圖片說明，只保存**列表畫面需要的 Metadata** 與 OneDrive 位置資訊。若 Catalog 損毀，應能從 OneDrive `/Content` 重新掃描並重建。
+
+### 5.1 Manifest
+
+Library 的入口。
+
+```json
+{
+  "schemaVersion": 1,
+  "catalogVersion": 128,
+  "latestYear": 2026,
+  "partitions": [
+    { "type": "article", "year": 2026, "file": "articles-2026.json", "revision": 42 },
+    { "type": "image", "year": 2026, "file": "images-2026.json", "revision": 18 }
+  ]
+}
+```
+
+前端不需一次下載所有年份的 Catalog：
+- 首次載入：當年 Catalog
+- 瀏覽 2025：按需載入 2025 Catalog
+- 回到 2026：使用本地快取
+- 以 `revision` 判斷年度 Catalog 是否需要重新下載
+
+### 5.2 Content Item（文章）
+
+```json
+{
+  "id": "art_01JFX8Q2M4T7Y9B3K5N6P8R0S2",
+  "type": "article",
+  "title": "GitHub Copilot Agent Architecture",
+  "createdAt": "2026-12-17T08:00:00+08:00",
+  "updatedAt": "2026-12-17T08:00:00+08:00",
+  "tags": ["GitHub", "Copilot", "AI Agent"],
+  "source": "grok-bot",
+  "storage": {
+    "provider": "onedrive",
+    "driveId": "...",
+    "itemId": "...",
+    "eTag": "..."
+  }
+}
+```
+
+### 5.3 Content Item（圖片）
+
+圖片項目額外保存**避免版面跳動與提升流暢度所需的資料**（尺寸、佔位色、模糊預覽），以及多種尺寸的檔案位置。
+
+```json
+{
+  "id": "img_01JFX7A9C2D4E6F8G0H2J4K6M8",
+  "type": "image",
+  "title": "夕照下的少林山門",
+  "caption": "黃昏逆光下的山門與石階，強調層次與空氣感。",
+  "alt": "夕陽從山門後方照射，石階向上延伸至紅色山門",
+  "createdAt": "2026-12-24T18:30:00+08:00",
+  "updatedAt": "2026-12-24T18:30:00+08:00",
+  "tags": ["少林", "建築", "黃昏"],
+  "source": "meta-muse",
+  "width": 2048,
+  "height": 1536,
+  "dominantColor": "#8a5a3c",
+  "blurhash": "LKF~gS~qIUM{_3xuRjWB9ZM{j[of",
+  "metaRevision": 1,
+  "storage": {
+    "provider": "onedrive",
+    "driveId": "...",
+    "folderItemId": "...",
+    "meta":     { "itemId": "...", "eTag": "..." },
+    "variants": {
+      "thumb":    { "itemId": "...", "eTag": "...", "width": 480,  "height": 360,  "bytes": 38211 },
+      "display":  { "itemId": "...", "eTag": "...", "width": 1600, "height": 1200, "bytes": 241870 },
+      "original": { "itemId": "...", "eTag": "...", "width": 2048, "height": 1536, "bytes": 3120554 }
+    }
+  }
+}
+```
+
+| 欄位 | 用途 |
+|---|---|
+| `caption` | 網格、卡片下方的一句話說明（≤ 80 字） |
+| `alt` | 無障礙替代文字，`<img alt>` 使用（≤ 125 字） |
+| `width`／`height` | 圖片載入前即可保留正確比例的空間，避免版面跳動（CLS） |
+| `dominantColor`／`blurhash` | 圖片載入前的佔位底色與模糊預覽 |
+| `metaRevision` | 完整說明（`meta.json`）的版本；前端以此判斷本地快取的說明是否過期 |
+| `variants` | 依情境選擇縮圖、顯示圖或原圖，避免在網格中下載原圖 |
+
+### 三個重要原則
+
+1. **Content ID 與 OneDrive Item ID 分離**：平台使用自己的穩定 Content ID，OneDrive Item ID 只是儲存位置識別。Content ID 是圖片、說明、互動紀錄、書籤、URL 之間**唯一的關聯鍵**（見 6.1）。
+2. **Catalog 必須具備 Schema Version**：未來修改 Metadata 結構才能安全升級。
+3. **Manifest 應最後更新**：先完成內容歸檔與新版年度 Catalog，再發布新版 Manifest，降低前端讀取不完整索引的風險。
+
+正式實作還應考慮不可變版本檔案、ETag 與並行更新控制。Catalog 可由 OneDrive 內容重建，因此它是資料庫與索引，但不是唯一不可替代的原始資料。
+
+**Catalog 不包含互動資料**（點讚數、留言數）。互動是使用者資料，與 AI 內容的生命週期不同；分開存放才能維持「Catalog 可由 `/Content` 重建」的原則。
+
+---
+
+## 六、圖片說明與互動資料模型
+
+### 6.1 關聯總覽：以 Content ID 為唯一鍵
+
+```text
+                       Content ID：img_01JFX7…
+                                │
+   ┌────────────────┬───────────┼─────────────────┬────────────────────┐
+   ▼                ▼           ▼                 ▼                    ▼
+圖片檔案          圖片說明     Catalog 項目       互動檔                互動摘要
+/Content/Images/  meta.json    images-2026.json   /UserData/Interactions/  interaction-summary-
+2026/12/img_…/    （同資料夾） 中的一筆           2026/img_….json          2026.json 中的一筆
+original/display/
+thumb
+```
+
+| 資料 | 位置 | 寫入者 | 生命週期 | 可否重建 |
+|---|---|---|---|---|
+| 圖片檔案 | `/Content/Images/{yyyy}/{mm}/{contentId}/` | Backend（來自 Agent） | 與內容相同 | 原圖不可重建；衍生圖可重建 |
+| 圖片說明 | 同資料夾 `meta.json` | Backend（來自 Agent，未來可由使用者編輯） | 與內容相同，可修訂 | 不可重建（原始資料） |
+| Catalog 項目 | `/Catalog/images-{yyyy}.json` | Backend | 由前兩者推導 | 可由 `/Content` 重建 |
+| 互動檔 | `/UserData/Interactions/{yyyy}/{contentId}.json` | Backend（代表各成員） | 與成員相關 | 不可重建（原始資料） |
+| 互動摘要 | `/UserData/Interactions/interaction-summary-{yyyy}.json` | Backend | 由互動檔推導 | 可由互動檔重建 |
+
+設計要點：
+- **圖片與說明放在同一資料夾**：搬移、備份、刪除時永遠一起處理，不會出現「有圖無說明」
+- **說明是原始資料、Catalog 只放摘要**：列表只需要 `title`／`caption`／`alt`，完整說明在進入圖片詳情頁時才載入
+- **互動與內容分離**：重建 Catalog、重新產生縮圖、修訂說明都不會影響點讚與留言
+- **路徑可由 Content ID 與年份直接推算**：不需要額外的對照表
+- **互動模型通用化**：以 `targetType` + `targetId` 表示互動對象，未來文章也能直接套用點讚與留言
+
+### 6.2 Content ID 規則
+
+- 格式：`{前綴}_{ULID}`，前綴為 `img`（圖片）、`art`（文章）、`cmt`（留言）、`op`（操作）、`usr`（成員）
+- ULID 具時間排序性，適合作為檔名與清單排序依據
+- **由 Backend 在首次歸檔時產生**，之後永不改變；Agent 只提供 slug 作為參考
+- 冪等判斷：Backend 在 `ingestion-state.json` 記錄「來源路徑 + 內容 SHA-256」與 Content ID 的對應；同一內容重複送入時沿用既有 Content ID，不建立新項目
+- 前端路由直接使用 Content ID：`/gallery/img_01JFX7…`，可分享、可加入書籤、可離線開啟
+
+### 6.3 圖片說明檔（`meta.json`）
+
+AI Agent 在 `/Inbox` 以 `{slug}.meta.json` 提交，Backend 驗證並補上系統欄位後存為 `/Content/.../{contentId}/meta.json`。
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "img_01JFX7A9C2D4E6F8G0H2J4K6M8",
+  "revision": 1,
+  "title": "夕照下的少林山門",
+  "caption": "黃昏逆光下的山門與石階，強調層次與空氣感。",
+  "alt": "夕陽從山門後方照射，石階向上延伸至紅色山門",
+  "description": "## 畫面重點\n\n山門位於畫面上方三分之一……\n\n## 構圖技巧\n\n- 逆光剪影\n- 引導線（石階）",
+  "tags": ["少林", "建築", "黃昏"],
+  "source": "meta-muse",
+  "createdAt": "2026-12-24T18:30:00+08:00",
+  "updatedAt": "2026-12-24T18:30:00+08:00",
+  "generation": {
+    "model": "…",
+    "prompt": "…"
+  }
+}
+```
+
+| 欄位 | 必填 | 說明 |
+|---|---|---|
+| `title` | 是 | 標題 |
+| `caption` | 是 | 一句話說明，同步至 Catalog |
+| `alt` | 是 | 無障礙替代文字，同步至 Catalog |
+| `description` | 是 | 完整說明，GitHub Flavored Markdown；前端顯示前必須 sanitize |
+| `tags` | 是 | 至少一個 |
+| `id`、`revision`、`createdAt`、`updatedAt` | 系統 | 由 Backend 填入；Agent 提交時可省略 |
+| `generation` | 否 | AI 產生資訊，用於追溯 |
+
+說明修訂時 `revision` 加一，Backend 同步更新 Catalog 中的 `metaRevision`。
+
+### 6.4 互動檔（每個內容一個檔案）
+
+```json
+{
+  "schemaVersion": 1,
+  "targetType": "image",
+  "targetId": "img_01JFX7A9C2D4E6F8G0H2J4K6M8",
+  "revision": 7,
+  "updatedAt": "2026-12-25T09:12:44+08:00",
+  "likes": [
+    { "userId": "usr_01JFZ3OWNER…", "createdAt": "2026-12-24T21:03:10+08:00" },
+    { "userId": "usr_01JFZ4MOM…",   "createdAt": "2026-12-25T07:41:02+08:00" }
+  ],
+  "comments": [
+    {
+      "id": "cmt_01JFY2B7…",
+      "parentId": null,
+      "authorId": "usr_01JFZ3OWNER…",
+      "body": "石階的引導線很漂亮，可以當作構圖範例。",
+      "createdAt": "2026-12-24T21:05:00+08:00",
+      "updatedAt": "2026-12-24T21:05:00+08:00",
+      "deletedAt": null,
+      "deletedBy": null
+    },
+    {
+      "id": "cmt_01JFZ9K2…",
+      "parentId": "cmt_01JFY2B7…",
+      "authorId": "usr_01JFZ4MOM…",
+      "body": "這是去年去的那次嗎？",
+      "createdAt": "2026-12-25T07:42:30+08:00",
+      "updatedAt": "2026-12-25T07:42:30+08:00",
+      "deletedAt": null,
+      "deletedBy": null
+    }
+  ],
+  "recentOpIds": ["op_01JFY2B6…", "op_01JFY2B7…"]
+}
+```
+
+規則：
+- **點讚**是「每位使用者對每個內容一筆」的集合，使用 `PUT`（按讚）／`DELETE`（取消）語意，重複送出結果相同
+- **留言**的 `id` 由前端產生（ULID），讓離線新增的留言在同步前就有穩定識別，同步後不需替換
+- 留言採**軟刪除**（`deletedAt`、`deletedBy`），保留一層回覆（`parentId`），內文為純文字、上限 1000 字；已刪除的留言顯示為「此留言已刪除」，保留回覆串結構
+- 留言只保存 `authorId`，**不複製成員名稱與頭像**；顯示時由 `members.json` 對應，成員改名後所有舊留言自動顯示新名稱
+- `recentOpIds` 保留最近 200 筆已處理的操作 ID，用於重送時的冪等判斷
+- 互動檔在**第一次互動時才建立**；沒有互動的內容不產生檔案
+- 多位成員同時寫入同一互動檔時，Backend 以 `eTag` 衝突重試：重新讀取最新檔案、重新套用該操作、再寫入；因為按讚是集合操作、留言以 ID 新增，重新套用不會產生衝突結果
+
+### 6.5 互動摘要（給網格與清單使用）
+
+網格畫面要顯示每張圖片的讚數與留言數，但不能為了每張圖片各讀一個檔案。因此 Backend 每次寫入互動檔後，同步更新該年度的摘要：
+
+```json
+{
+  "schemaVersion": 1,
+  "year": 2026,
+  "revision": 311,
+  "items": {
+    "img_01JFX7A9C2D4E6F8G0H2J4K6M8": {
+      "likedBy": ["usr_01JFZ3OWNER…", "usr_01JFZ4MOM…"],
+      "commentCount": 2,
+      "lastCommentAt": "2026-12-25T07:42:30+08:00",
+      "revision": 7
+    }
+  }
+}
+```
+
+- 摘要是所有成員共用的檔案，因此**不存「我是否按讚」**，改存 `likedBy` 成員清單；前端以目前登入的 `userId` 計算 `likedByMe`，讚數即清單長度
+- 家庭規模（十人以內）下 `likedBy` 清單很小，可以直接顯示「媽媽、爸爸等 3 人說讚」
+- 前端隨年度 Catalog 一起載入並快取於 IndexedDB
+- 摘要可由互動檔完整重建；寫入衝突時以 `eTag` 重試，或延後由對帳作業修正
+- 若未來成員數或互動量增加導致摘要成為寫入熱點，再改為 Backend 定期彙整
+
+### 6.6 互動 API 契約（草案）
+
+| 方法 | 路徑 | 說明 |
+|---|---|---|
+| `GET` | `/api/v1/images/{contentId}` | 圖片詳情，含完整說明 |
+| `GET` | `/api/v1/media/{contentId}/{variant}?v={eTag}` | 圖片檔案；`variant` 為 `thumb`／`display`／`original` |
+| `GET` | `/api/v1/interactions/{targetType}/{targetId}` | 單一內容的點讚與留言 |
+| `GET` | `/api/v1/interactions/summary?year=2026` | 年度互動摘要 |
+| `PUT` | `/api/v1/interactions/{targetType}/{targetId}/like` | 按讚（冪等） |
+| `DELETE` | `/api/v1/interactions/{targetType}/{targetId}/like` | 取消讚（冪等） |
+| `POST` | `/api/v1/interactions/{targetType}/{targetId}/comments` | 新增留言；Body 含前端產生的 `id` |
+| `PATCH` | `/api/v1/interactions/{targetType}/{targetId}/comments/{commentId}` | 編輯留言 |
+| `DELETE` | `/api/v1/interactions/{targetType}/{targetId}/comments/{commentId}` | 軟刪除留言 |
+| `GET` | `/api/v1/me` | 目前登入成員的資料與角色 |
+| `GET` | `/api/v1/members` | 成員公開資料（名稱、頭像色），供留言顯示 |
+| `POST` | `/api/v1/members/invitations` | 建立邀請（擁有者／管理員） |
+| `POST` | `/api/v1/members/invitations/{code}/accept` | 受邀者登入後接受邀請 |
+| `PATCH` | `/api/v1/members/{userId}` | 修改角色或停用成員（擁有者／管理員）；成員可修改自己的名稱與頭像 |
+
+- 所有請求帶 `Authorization: Bearer {access token}`（見 9.2），Backend 驗證後解析為 `userId`，**前端送來的 `userId`／`authorId` 一律不採信**
+- 所有寫入請求帶 `Idempotency-Key: {opId}` 標頭；回應包含最新 `revision`，前端以此更新本地狀態
+- 權限不足回應 `403`，前端回滾樂觀更新；每位成員有寫入頻率限制（例如每分鐘 30 次），超過回應 `429`
+
+### 6.7 前端互動狀態與離線佇列
+
+```text
+使用者點讚
+   │
+   ├─► Signal 狀態立即更新（likedByMe = true、likeCount + 1），按鈕動畫回饋
+   ├─► IndexedDB：更新本地互動快取 + 寫入 Outbox { opId, method, url, body, createdAt, attempts }
+   │
+   └─► OutboxService（有網路時立即、離線時等待 online／visibilitychange 事件）
+          ├─ 成功 → 以伺服器 revision 覆蓋本地 → 移出 Outbox
+          ├─ 可重試錯誤（網路、429、5xx）→ 指數退避重試
+          └─ 不可重試錯誤（4xx）→ 回滾畫面 → Snackbar 告知
+```
+
+- 同一內容的連續操作合併處理：快速連點「讚／取消讚」只送出最後狀態
+- 留言在同步完成前顯示「傳送中」狀態，可取消
+- iOS Safari 不支援 Background Sync API，因此以「App 開啟或回到前景時清空 Outbox」為主要機制，Background Sync 僅作為加分項
+- **IndexedDB 依成員分區**（資料庫名稱含 `userId`）：同一台裝置（例如家中共用平板）切換成員時，不會看到或送出別人的 Outbox 與個人資料；登出時先嘗試送出 Outbox，無法送出則提示使用者
+- 背景重新整理互動資料時，其他成員的新留言以局部更新插入，並顯示「有 N 則新留言」提示，不打斷正在輸入的留言
+
+### 6.8 成員與權限
+
+#### 成員名單（`/UserData/members.json`）
+
+```json
+{
+  "schemaVersion": 1,
+  "revision": 5,
+  "members": [
+    {
+      "userId": "usr_01JFZ3OWNER…",
+      "displayName": "阿宏",
+      "avatarColor": "#3b6ea5",
+      "role": "owner",
+      "status": "active",
+      "identities": [
+        { "provider": "microsoft", "issuer": "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0", "subject": "…" }
+      ],
+      "createdAt": "2026-12-25T10:00:00+08:00"
+    },
+    {
+      "userId": "usr_01JFZ4MOM…",
+      "displayName": "媽媽",
+      "avatarColor": "#a5523b",
+      "role": "member",
+      "status": "active",
+      "identities": [
+        { "provider": "microsoft", "issuer": "…", "subject": "…" }
+      ],
+      "createdAt": "2026-12-25T10:30:00+08:00"
+    }
+  ],
+  "invitations": [
+    { "code": "…（雜湊後保存）", "role": "member", "createdBy": "usr_01JFZ3OWNER…", "expiresAt": "2027-01-01T00:00:00+08:00", "usedBy": null }
+  ]
+}
+```
+
+- `userId` 是平台自己的成員 ID，與登入服務的帳號 ID（`subject`）分離；一位成員可綁定多個登入身分，換帳號不會遺失留言
+- 不保存密碼；不保存 Email 以外的個資（Email 選填，僅用於辨識）
+- 停用成員（`status: disabled`）後無法登入，但保留其留言與按讚紀錄
+
+#### 角色權限
+
+| 操作 | owner（擁有者） | admin（管理員） | member（成員） | viewer（訪客） |
+|---|---|---|---|---|
+| 瀏覽文章、圖片、說明 | ✓ | ✓ | ✓ | ✓ |
+| 按讚、取消讚 | ✓ | ✓ | ✓ | — |
+| 留言、回覆 | ✓ | ✓ | ✓ | — |
+| 編輯自己的留言 | ✓ | ✓ | ✓ | — |
+| 刪除自己的留言 | ✓ | ✓ | ✓ | — |
+| 刪除他人的留言（管理） | ✓ | ✓ | — | — |
+| 邀請成員、修改角色、停用成員 | ✓ | ✓（不可變更 owner） | — | — |
+| 修改圖片說明、管理內容 | ✓ | — | — | — |
+| 系統設定、OneDrive 授權 | ✓ | — | — | — |
+
+- 權限檢查**只在 Backend 執行**；前端依角色隱藏按鈕只是體驗優化，不是安全機制
+- owner 只有一位，即 OneDrive 擁有者
+
+#### 邀請流程
+
+1. owner／admin 在 App 的「成員管理」建立邀請，取得一次性邀請連結（7 天內有效）
+2. 透過 LINE 或其他管道傳給家人
+3. 家人開啟連結 → 以自己的帳號登入（見 9.2）→ 設定顯示名稱 → 成為成員
+4. 未受邀的帳號即使登入成功，Backend 也拒絕存取（`403`），畫面顯示「請向家人索取邀請連結」
+
+---
+
+## 七、Backend 架構
+
+只需一個 FastAPI 應用，採用 **Modular Monolith**：單一部署單位，內部模組化。
+
+| 模組 | 責任 |
+|---|---|
+| API | 對 Angular 提供統一介面（`/api/v1`） |
+| OneDrive Adapter | Microsoft Graph 存取、Delta Query、ETag 條件寫入 |
+| Ingestion Service | 偵測 `/Inbox` 新內容、驗證 sidecar、指派 Content ID、歸檔至 `/Content` |
+| Sync Service | 以 OneDrive 變更為準的增量同步與一致性管理 |
+| Catalog Service | JSON Catalog 生成、增量更新與必要時重建 |
+| Library Service | 內容查詢與分類、圖片說明讀取 |
+| Media Service | 縮圖、顯示圖、尺寸、佔位色與 blurhash 產生；圖片存取 |
+| Interaction Service | 點讚、留言、互動摘要；冪等與衝突重試 |
+| Member Service | 成員名單、邀請、角色權限檢查 |
+| Auth Service | 擁有者 OneDrive 授權（Graph Token 管理）；成員登入 Token 驗證 |
+| System Service | 健康檢查、錯誤紀錄 |
+
+所有模組放在同一個 FastAPI 專案，兼顧架構邊界，也無需維護多個 Cloud Run 部署。
+
+OneDrive Adapter 需封裝讀寫、資料夾列舉、Delta Query、上傳工作階段與 `eTag` 條件更新。Ingestion Service 與 Sync Service 以 OneDrive 檔案變更為輸入，輸出為 `/Content`、衍生媒體與 JSON Catalog。Interaction Service 以使用者操作為輸入，輸出為 `/UserData/Interactions`。
+
+---
+
+## 八、Angular PWA 前端
+
+### 8.1 技術基準與最佳實踐（Angular 22）
+
+以下規則以 Angular CLI MCP `get_best_practices` 回傳的官方指南為準，並寫入 `AGENTS.md`，所有 AI 產生的程式碼必須遵守：
+
+| 類別 | 規範 |
+|---|---|
+| 元件架構 | 全部使用 Standalone Components；**不要**寫 `standalone: true`（v20 起為預設） |
+| 變更偵測 | Zoneless（不安裝 Zone.js）；`OnPush` 為 v22 預設，**不要**明確設定 `changeDetection` |
+| 狀態管理 | Signals：`signal()`、`computed()`、`linkedSignal()`；以 `update`／`set` 更新，不用 `mutate` |
+| 非同步資料 | 讀取優先使用 `resource()`／`httpResource()`；寫入使用 `HttpClient` |
+| 元件 API | `input()`、`output()`、`model()`；不使用 `@Input`／`@Output` 裝飾器 |
+| 相依注入 | `inject()` 函式；新的單例服務使用 v22 的 `@Service` 裝飾器 |
+| Host 綁定 | 寫在裝飾器的 `host` 物件；不用 `@HostBinding`／`@HostListener` |
+| 範本語法 | 原生控制流程 `@if`／`@for`／`@switch`／`@defer`；不用 `ngClass`／`ngStyle`，改用 `class`／`style` 綁定；不匯入 `CommonModule` |
+| 表單 | Signal Forms（`@angular/forms/signals`，v22 穩定） |
+| 路由 | 功能模組全部 Lazy Loading（`loadComponent`／`loadChildren`）；啟用 `withComponentInputBinding()` |
+| 圖片 | 靜態圖片（圖示、插畫）使用 `NgOptimizedImage`；需要登入的內容圖片經 `MediaService` 載入（見 9.3） |
+| TypeScript | strict 模式；禁止 `any`，不確定型別用 `unknown` |
+| 無障礙 | 必須通過 AXE 檢查，符合 WCAG AA（焦點管理、色彩對比、ARIA 屬性） |
+| 測試 | Vitest（單元）、Playwright（E2E） |
+
+### 8.2 核心功能模組
+
+| 模組 | 主要功能 |
+|---|---|
+| Home | 最近文章、最近圖片、分類入口 |
+| Article Library | 技術文章清單 |
+| Markdown Reader | Markdown 閱讀器 |
+| Image Gallery | 圖片網格瀏覽 |
+| Image Detail | 大圖檢視、圖片說明、點讚、留言 |
+| Tag Explorer | Tag 分類與篩選 |
+| Search | 標題、Tag、關鍵字搜尋 |
+| Collections | 收藏與個人分類 |
+| Reading History | 閱讀進度 |
+| Settings | 主題色、明暗模式、字體大小、快取管理、個人資料（名稱、頭像色） |
+| Auth | 登入、登出、接受邀請、切換成員 |
+| Members | 成員清單、邀請、角色管理（owner／admin） |
+
+建議的程式碼結構（依功能分資料夾，每個功能自帶路由、元件與狀態服務）：
+
+```text
+src/app
+├── core/            # 全域服務：api、auth、session、members、db（IndexedDB）、outbox、theme、sw-update
+├── shared/          # 共用 UI 元件、pipe、Aria 包裝元件
+├── features/
+│   ├── home/
+│   ├── articles/
+│   ├── gallery/     # gallery-grid、image-detail、image-description、interaction-bar、comment-list
+│   ├── tags/
+│   ├── search/
+│   ├── auth/        # login、accept-invitation
+│   ├── members/
+│   └── settings/
+├── app.routes.ts
+└── app.config.ts
+```
+
+### 8.3 Markdown Reader
+
+GitHub Flavored Markdown、程式碼語法高亮、Table、TOC、圖片顯示、深色／淺色模式、字體大小調整、閱讀位置記錄。Markdown 解析與語法高亮放在 Web Worker 執行，避免長文章卡住主執行緒；輸出 HTML 一律經過 sanitize。Mermaid、EPUB、PDF 後續增加。
+
+### 8.4 流暢操作體驗規範（Native-like Experience）
+
+這是本平台前端的**第一優先非功能需求**。目標是安裝到主畫面後，操作感受接近原生 App。
+
+#### 效能指標（以中階 Android 手機、4G 網路為基準）
+
+| 指標 | 目標 |
+|---|---|
+| 再次開啟到可操作（已安裝、有快取） | < 1 秒 |
+| 首次載入 LCP | < 2.5 秒 |
+| INP（互動到下一次繪製） | < 200 毫秒 |
+| CLS（版面位移） | < 0.1 |
+| 捲動、轉場、手勢 | 維持 60fps，不掉幀 |
+| 點讚、留言的畫面回饋 | < 100 毫秒（不等網路） |
+| 初始 JavaScript 傳輸量 | < 250 KB（gzip），於 `angular.json` budgets 強制 |
+
+#### 載入與資料
+
+- **本機優先**：所有畫面先讀 IndexedDB，背景再向網路更新（Stale-While-Revalidate）
+- **路由預先載入**：Lazy 路由搭配預先載入策略，閒置時下載常用頁面的程式碼
+- **`@defer` 延後載入**：留言區、圖片說明的 Markdown 渲染、非首屏區塊以 `@defer (on viewport)` 載入
+- **骨架畫面（Skeleton）**：取代轉圈圈，形狀與實際內容一致
+- **預先抓取**：在圖片詳情頁預載前後各 2 張的顯示圖；在網格中預載即將進入視窗的縮圖
+- **Web Worker**：Markdown 解析、Catalog 搜尋與篩選、blurhash 解碼放到 Worker
+
+#### 圖片
+
+- 網格只載入 `thumb`，詳情頁載入 `display`，使用者明確要求時才載入 `original`
+- 使用 Catalog 的 `width`／`height` 預留空間，以 `dominantColor` 或 blurhash 作為佔位，載入完成後淡入
+- 切換大圖前先呼叫 `HTMLImageElement.decode()`，解碼完成才顯示，避免切換時閃白
+- 長清單使用 CDK Virtual Scroll，或至少使用 CSS `content-visibility: auto`
+
+#### 轉場與手勢
+
+- 路由啟用 `withViewTransitions()`，網格縮圖到詳情大圖使用共享元素轉場（`view-transition-name` 綁定 Content ID）
+- 詳情頁支援左右滑動切換圖片、雙指縮放、下滑關閉；以 Pointer Events 實作，只使用 `transform`／`opacity` 動畫
+- 路由啟用 `withInMemoryScrolling({ scrollPositionRestoration: 'enabled' })`，返回時回到原本的捲動位置
+- 動畫遵循 `prefers-reduced-motion`，使用者要求減少動態時改為淡入淡出
+
+#### 原生 App 細節
+
+- `manifest.webmanifest`：`display: standalone`、App 圖示（含 maskable）、`theme_color` 隨主題切換
+- 使用 `env(safe-area-inset-*)` 處理瀏海與底部手勢區
+- `overscroll-behavior: contain` 避免整頁回彈；按鈕設定 `touch-action: manipulation` 移除點擊延遲
+- 觸控目標至少 48×48px（Material 3 規範）
+- 手機版使用底部導覽列，平板與桌面使用 Navigation Rail／Sidenav（依 CDK `BreakpointObserver` 切換）
+- 新版 App 以 `SwUpdate` 偵測，顯示「有新版本」Snackbar，由使用者決定何時重新整理，不在操作中途強制重載
+
+### 8.5 UI 框架：Angular Material 3 + Angular Aria
+
+兩者分工明確，**樣式一律來自 Material 3 的 Design Tokens（`--mat-sys-*` CSS 變數）**，因此不論使用哪一種元件，主題切換都會一致生效。
+
+| 使用 Angular Material | 使用 Angular Aria（自訂樣式） |
+|---|---|
+| Button、Icon Button、FAB | **Grid**：圖片網格的方向鍵導覽 |
+| Toolbar、Sidenav、Navigation（底部導覽） | **Toolbar**：圖片檢視器的操作列（讚、留言、分享、原圖、全螢幕） |
+| Card、List、Chips | **Tree**：多層 Tag 分類瀏覽 |
+| Dialog、Bottom Sheet、Snackbar | **Listbox／Multiselect**：Tag 與來源篩選 |
+| Form Field、Input（留言輸入框） | **Autocomplete**：搜尋建議 |
+| Progress Indicator、Slide Toggle、Menu | **Tabs**：圖片詳情的「說明／留言」分頁（手機版） |
+
+原則：
+- 有現成 Material 元件且外觀符合需求時，用 Material
+- Material 沒有對應元件，或需要完全自訂外觀的互動元件，用 Aria 指令搭配 `--mat-sys-*` 自行設計樣式
+- 簡單情境直接用原生 HTML（`<button>`、`<input>`），不要過度包裝
+- 不覆寫 Material 內部 CSS class；客製化一律透過 `mat.theme-overrides` 或各元件的 `overrides` mixin
+- 啟用 `mat.strong-focus-indicators()`，鍵盤操作時有清楚的焦點外框
+
+### 8.6 主題色與明暗模式切換
+
+每位成員可在 Settings 各自選擇（設定屬於個人資料，換裝置登入後自動套用）：
+
+| 設定 | 選項 | 預設 |
+|---|---|---|
+| 明暗模式 | 跟隨系統／淺色／深色 | 跟隨系統 |
+| 主題色 | 預設 6 組（例如 Azure、Violet、Rose、Green、Orange、Cyan），每組可指定 primary 與 tertiary palette | Azure |
+| 字體大小 | 小／標準／大／特大 | 標準 |
+
+實作方式：
+
+```scss
+@use '@angular/material' as mat;
+
+html {
+  color-scheme: light dark;              // 跟隨系統
+  @include mat.theme((
+    color: (primary: mat.$azure-palette, tertiary: mat.$blue-palette),
+    typography: Roboto,
+    density: 0,
+  ));
+  @include mat.strong-focus-indicators();
+
+  &.mode-light { color-scheme: light; }
+  &.mode-dark  { color-scheme: dark; }
+
+  &.theme-violet { @include mat.theme((color: (primary: mat.$violet-palette, tertiary: mat.$magenta-palette))); }
+  &.theme-rose   { @include mat.theme((color: (primary: mat.$rose-palette,   tertiary: mat.$red-palette))); }
+  // 其餘主題色依此類推
+}
+
+body {
+  background: var(--mat-sys-surface);
+  color: var(--mat-sys-on-surface);
+}
+```
+
+- Material 3 主題以 CSS `light-dark()` 產生色彩，明暗切換只需改變 `color-scheme`，**不需重新載入任何 CSS**
+- 主題色以 `<html>` 上的 class 切換，切換時套用短暫的 View Transition 淡入效果
+- `ThemeService`（Signal）保存目前設定，透過 `effect()` 更新 `<html>` class 與 `<meta name="theme-color">`
+- 設定同時寫入 `localStorage`（啟動時即時套用）與 `/UserData/preferences.json`（跨裝置同步）
+- `index.html` 內嵌一小段腳本，在 Angular 啟動前讀取 `localStorage` 套用主題，**避免開啟時先閃一下預設色**
+- 自訂主題色可用 `ng generate @angular/material:theme-color` 產生 palette 後加入清單
+- 每組主題色都必須通過 WCAG AA 色彩對比檢查
+
+### 8.7 圖片詳情頁版面
+
+```text
+┌──────────────────────────────────────┐
+│  ← 返回                     ⋮ 更多   │  Material Toolbar
+├──────────────────────────────────────┤
+│                                      │
+│           圖片（display）              │  滑動切換／雙指縮放／下滑關閉
+│                                      │
+├──────────────────────────────────────┤
+│  ♥ 3   💬 2   ↗ 分享   ⤢ 原圖         │  Aria Toolbar（方向鍵切換）
+│  媽媽、爸爸等 3 人說讚                  │  點擊顯示按讚成員清單
+├──────────────────────────────────────┤
+│  夕照下的少林山門                      │  title
+│  黃昏逆光下的山門與石階……              │  caption
+│  ▸ 展開完整說明                        │  description（Markdown，@defer 載入）
+│  #少林 #建築 #黃昏                     │  Chips
+├──────────────────────────────────────┤
+│  留言 (2)                             │  @defer (on viewport)
+│  ┌──────────────────────────────┐    │
+│  │ (宏) 寫下你的想法…      [送出] │    │  Material Form Field + Signal Forms
+│  └──────────────────────────────┘    │
+│  (宏) 阿宏 · 12/24 21:05          ⋮  │  頭像（名字首字 + avatarColor）
+│      石階的引導線很漂亮……             │  ⋮ 選單：編輯／刪除（依權限顯示）
+│      ↳ (媽) 媽媽 · 12/25 07:42       │  一層回覆
+│          這是去年去的那次嗎？          │
+│      回覆                             │
+└──────────────────────────────────────┘
+```
+
+平板與桌面版改為左右兩欄：左側圖片，右側說明與留言。未登入成員或 viewer 不顯示留言輸入框。
+
+### 8.8 Offline-First 儲存配置
+
+| 資料 | 儲存方式 |
+|---|---|
+| App Shell（JS、CSS、字型、圖示） | Service Worker Cache（`assetGroups`，prefetch） |
+| Manifest、Catalog | IndexedDB |
+| 互動摘要、互動檔 | IndexedDB |
+| 圖片說明（`meta.json`） | IndexedDB（以 `metaRevision` 判斷過期） |
+| 寫入佇列（Outbox） | IndexedDB |
+| Markdown | IndexedDB / OPFS |
+| 圖片縮圖、顯示圖 | Cache Storage（以 Content ID + variant + eTag 為鍵，內容不可變） |
+| 原始圖片 | 按需下載，不主動快取 |
+| 主題與閱讀設定 | localStorage + IndexedDB，並同步至該成員的 `/UserData/Users/{userId}/` |
+| 成員公開資料（名稱、頭像色） | IndexedDB，供離線顯示留言作者 |
+
+所有個人資料與 Outbox 依 `userId` 分區保存；Catalog、圖片等共用內容所有成員共用同一份快取。
+
+IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.storage.persist()` 申請持久化儲存，降低瀏覽器清除快取的機率。Settings 頁提供「已使用空間」與「清除快取」。
+
+**離線快取不等於永久備份**，OneDrive 仍是主要內容保存位置，也是 Catalog 與 UserData 的正式存放處。
+
+### 8.9 部署注意事項（GitHub Pages）
+
+- 建置時設定正確的 `base-href`（若部署於子路徑）
+- GitHub Pages 不支援 SPA 路由回退，需將 `index.html` 複製為 `404.html`，讓直接開啟 `/gallery/img_…` 能正常載入
+- 安裝後的 PWA 由 Service Worker 處理導覽請求，深層連結離線也能開啟
+
+---
+
+## 九、Microsoft Graph 與身分驗證
+
+目前最重要的技術驗證項目。使用 Microsoft 365 Personal，應以個人 Microsoft Account 授權模式規劃。
+
+開放家庭成員使用後，身分驗證分成**兩個完全獨立的層次**：
+
+| 層次 | 誰 | 目的 | 機制 |
+|---|---|---|---|
+| OneDrive 存取 | 只有擁有者，一次性授權 | Backend 讀寫 OneDrive | OAuth 2.0 Authorization Code Flow + Delegated Permissions，Refresh Token 保存於 Secret Manager |
+| 成員登入 | 每位家庭成員 | 證明「你是誰」，Backend 據此判斷權限 | 成員以自己的帳號登入 App，取得呼叫 Backend API 的 Access Token |
+
+家人登入**只代表身分，不授予任何 OneDrive 權限**。家人的帳號不需要、也不會取得擁有者 OneDrive 的存取權。
+
+### 9.1 擁有者 OneDrive 授權
+
+1. 擁有者以 Microsoft 個人帳號授權（僅需在初次設定與 Token 失效時進行）
+2. Backend 取得 OneDrive 存取權
+3. 透過 Refresh Token 維持後續存取能力
+4. Meta Muse 以 Microsoft Graph 將內容寫入 OneDrive `/Inbox`
+5. Grok Bot 以原生 OneDrive 連線將內容寫入 OneDrive `/Inbox`
+6. Cloud Run 以 Delta API 偵測 OneDrive 變更，完成索引、縮圖與 Catalog 更新
+7. Backend 代表各成員讀取內容、寫入互動，一律使用擁有者的 Graph Token
+
+### 9.2 成員登入
+
+建議方向：**Microsoft Entra ID 應用程式註冊（支援個人 Microsoft 帳號）+ MSAL Browser（Authorization Code Flow with PKCE）**
+
+1. 成員在 App 點「登入」，以自己的 Microsoft 個人帳號（Outlook、Hotmail、Xbox 等）登入
+2. 前端取得**呼叫本平台 Backend 專用**的 Access Token（自訂 API scope，例如 `api://…/access_as_member`），不是 Graph Token
+3. 每個 API 請求帶 `Authorization: Bearer {token}`
+4. Backend 驗證 Token 簽章、`iss`、`aud`、過期時間，以 `iss` + `sub` 在 `members.json` 找到對應的 `userId`
+5. 找不到成員或已停用 → `403`；找到 → 依角色檢查權限後執行
+6. Token 由 MSAL 自動靜默更新；PWA 長時間未開啟時重新登入
+
+設計考量：
+- 選擇 Microsoft 帳號是因為擁有者已在使用 Microsoft 生態系，可共用同一個應用程式註冊；家人沒有 Microsoft 帳號時可免費申請
+- 若之後需要支援 Google 帳號，Backend 只需多接受一個 `issuer`，`members.json` 的 `identities` 已預留多身分設計
+- 前端 Token 只存在 MSAL 的瀏覽器快取，不寫入 OneDrive、不寫入 IndexedDB 的共用區
+- GitHub Pages（`*.github.io`）與 Cloud Run（`*.run.app`）不同網域，因此使用 Bearer Token 而非 Cookie，避免第三方 Cookie 被瀏覽器封鎖
+
+### 9.3 受保護的圖片載入
+
+家庭內容不應公開，所以 `/api/v1/media/...` 也需要驗證，但 `<img src>` 無法自動帶上 Bearer Token。候選方案：
+
+| 方案 | 做法 | 優點 | 缺點 |
+|---|---|---|---|
+| A. 前端代為下載 | `MediaService` 以 `fetch` + Bearer 下載，存入 Cache Storage（穩定鍵：Content ID + variant + eTag），再以 Object URL 顯示 | 快取鍵穩定、離線可用、完全受控 | 需自行管理 Object URL 生命週期 |
+| B. 短效簽章網址 | Backend 回傳帶過期時間與 HMAC 簽章的網址，`<img>` 直接使用 | 可直接搭配 `NgOptimizedImage` | 網址會變，Service Worker 需以去除簽章後的網址作為快取鍵 |
+
+傾向方案 A，於 Phase 0 PoC 確認效能後定案。
+
+### 9.4 需要驗證
+
+| 項目 | 重要性 |
+|---|---|
+| 擁有者個人 Microsoft Account 授權 | P0 |
+| 家庭成員以個人 Microsoft 帳號登入、Backend 驗證 Token | P0 |
+| Microsoft Graph 讀寫 OneDrive | P0 |
+| Refresh Token 更新 | P0 |
+| Cloud Run 無人值守偵測 OneDrive 變更並更新 Catalog | P0 |
+| Meta Muse 經 Microsoft Graph 寫入 OneDrive | P0 |
+| Grok Bot 經原生 OneDrive 連線寫入 | P0 |
+| Token 安全儲存 | P0 |
+| 受保護圖片的傳遞與快取方式（9.3 方案 A／B；Cloud Run 代理或轉址至 Graph 下載網址） | P0 |
+| 互動寫入延遲（Graph 寫入 + eTag 重試）是否可被 Outbox 完全隱藏 | P1 |
+| 多位成員同時留言同一張圖片的衝突重試 | P1 |
+| Token 失效後重新授權 | P1 |
+| Graph API Throttling | P1 |
+| Delta Query 與 eTag 條件寫入 | P1 |
+
+特別注意：
+- 不應將 Graph Token 或 AI API Key 放在 Angular 前端；前端只持有成員登入用的 API Token
+- 除健康檢查外，所有 API（含 Catalog 與圖片）都需要成員登入
+- Cloud Run 容器本地檔案不能當成永久狀態儲存
+- 必須為 Token 失效設計恢復機制
+- 個人帳號的 Graph 權限與無人值守行為需實際 PoC 驗證
+- Meta Muse、Grok Bot、Backend 可能使用不同的 OneDrive 授權路徑，需確認三者寫入的是同一個資料夾範圍，且 Agent 權限僅涵蓋 `/Inbox`
+- Cloud Run 的排程工作監看 OneDrive 變更，並完成索引與 Catalog 更新
+- Graph 預先授權下載網址會過期，前端快取鍵**不可**使用該網址，必須使用 `/api/v1/media/{contentId}/{variant}?v={eTag}` 這類穩定網址
+
+---
+
+## 十、同步與資料一致性
+
+同步的對象是 **OneDrive 檔案、JSON Catalog 與互動資料**。
+
+- **10.1 增量同步**：平常只處理 OneDrive Delta Query 回報的新增、修改、刪除，避免每天重新掃描整個資料倉儲。Delta Token 保存在 `/System/delta-token.json`。若 Delta Token 失效，再退回較大範圍的資料夾掃描。
+- **10.2 Idempotency**：同一個 OneDrive `itemId` 在相同 `eTag` 下重複處理，也不應產生重複文章或重複 Catalog 項目。Content ID 保持穩定；內容變更時更新既有項目，而不是新增一筆。互動寫入以 `opId` 判斷是否已處理。
+- **10.3 Recovery**：同步中途失敗時，不應遺失 `/Inbox` 或 `/Content` 中的原始資料、可重新執行、不應產生不一致的 Catalog。失敗項目保留在待處理狀態，待下次同步重試。Manifest 仍最後更新。
+- **10.4 Reconciliation**：定期驗證 **OneDrive `/Content` 實際檔案與 Catalog 索引是否一致**、**互動摘要與互動檔是否一致**，並檢查 `/Inbox` 是否有逾期未處理項目。不需每天全量掃描，可從最近 Delta 變更與失敗項目開始。必要時可由 `/Content` 重建 Catalog、由互動檔重建摘要。
+
+刪除同樣以 OneDrive 為準：若正式內容已從 `/Content` 移除，Catalog 應標記或刪除對應項目；若僅 `/Inbox` 被撤回且尚未編目，則不寫入 Catalog。內容被刪除時，**互動檔不立即刪除**，改移至 `/UserData/Interactions/_orphaned/` 保留 90 天，避免誤刪後留言無法復原。
+
+---
+
+## 十一、AI 開發工具鏈：Angular CLI MCP Server
+
+### 11.1 設定
+
+專案根目錄建立 `.cursor/mcp.json`，讓 Grok Build 的 AI Agent 使用 Angular 官方 MCP Server：
+
+```json
+{
+  "mcpServers": {
+    "angular-cli": {
+      "command": "npx",
+      "args": ["-y", "@angular/cli", "mcp"]
+    }
+  }
+}
+```
+
+前置需求：開發機需安裝 Angular 22 支援的 Node.js LTS 版本。
+
+### 11.2 可用工具與使用時機
+
+| 工具 | 用途 | AI Agent 使用規則 |
+|---|---|---|
+| `get_best_practices` | 取得與專案 Angular 版本一致的最佳實踐 | **每次開始前端任務前必須先呼叫** |
+| `search_documentation` | 查詢 angular.dev 官方文件 | 使用不熟悉或新版 API 前必須查詢，不可憑記憶 |
+| `list_projects` | 讀取 `angular.json` 了解專案結構與測試框架 | 新工作階段開始時呼叫 |
+| `devserver_start`／`devserver_wait_for_build`／`devserver_stop` | 啟動開發伺服器並監看建置結果 | 修改程式碼後確認可編譯 |
+| `run_target` | 執行 build、test、lint、e2e | 完成任務前必須通過 `test` 與 `build` |
+| `onpush_zoneless_migration` | 產生 OnPush／Zoneless 遷移計畫 | 新專案原生 Zoneless，僅在引入舊程式碼時使用 |
+| `ai_tutor` | 互動式 Angular 教學 | 選用 |
+
+若僅需查詢不需修改，可加上 `--read-only`；離線開發可加上 `--local-only`。
+
+### 11.3 標準開發流程（Feature Development Loop）
+
+1. `list_projects` 確認專案結構
+2. `get_best_practices` 載入編碼規範
+3. `search_documentation` 查詢會用到的 API（例如 `@defer`、`httpResource`、Signal Forms、Angular Aria 元件）
+4. `devserver_start` 啟動開發伺服器
+5. 實作功能，`devserver_wait_for_build` 確認無編譯錯誤
+6. 撰寫 Vitest 單元測試，`run_target test` 執行
+7. `run_target lint`、`run_target build`（含 budgets 檢查）
+8. `devserver_stop`
+
+此流程與 8.1 的最佳實踐一同寫入 `AGENTS.md`。
+
+---
+
+## 十二、長期維運策略
+
+### 12.1 建議建立的文件
+
+```text
+/docs
+├── ARCHITECTURE.md
+├── DOMAIN_MODEL.md
+├── API_CONTRACT.md
+├── CONTENT_SCHEMA.md
+├── INTERACTION_SCHEMA.md
+├── SYNC_DESIGN.md
+├── UX_PERFORMANCE.md
+├── THEMING.md
+├── SECURITY.md
+├── DEPLOYMENT.md
+└── /adr
+    ├── ADR-001-angular-pwa.md
+    ├── ADR-002-onedrive-storage.md
+    ├── ADR-003-onedrive-direct-ingestion.md
+    ├── ADR-004-json-catalog.md
+    ├── ADR-005-material-and-aria.md
+    ├── ADR-006-interaction-storage.md
+    ├── ADR-007-local-first-outbox.md
+    └── ADR-008-family-members-auth.md
+
+AGENTS.md
+.cursor/mcp.json
+```
+
+- `ADR-003-onedrive-direct-ingestion.md`：AI Agent 直接寫入 OneDrive，以及 OneDrive 同時作為資料倉儲與資料庫的決策
+- `ADR-005-material-and-aria.md`：Material 與 Aria 的分工原則
+- `ADR-006-interaction-storage.md`：互動資料依內容分檔、與 Catalog 分離的決策
+- `ADR-007-local-first-outbox.md`：樂觀更新與離線寫入佇列的決策
+- `ADR-008-family-members-auth.md`：成員登入與 OneDrive 授權分離、角色權限與邀請制的決策
+
+目的是讓 Grok 修改功能時理解既定架構，不會每次重新發明設計。上述 `/docs` 與 ADR 屬於應用程式工程文件，存放於 GitHub 原始碼庫；正式內容與 Catalog 存放於 OneDrive。
+
+### 12.2 測試與 CI
+
+TypeScript Strict Mode、ESLint（angular-eslint）、Python Type Checking、Vitest Unit Tests、API Contract Tests、Sync Integration Tests、Playwright E2E Tests、GitHub Actions CI。
+
+- 同步流程尤需測試重複執行、部分失敗、刪除、ETag 衝突，以及 OneDrive 與 Catalog 對帳
+- 互動流程需測試：離線點讚後上線同步、重複送出同一 `opId`、多位成員同時留言、不可重試錯誤時的回滾
+- 權限需測試：每個 API 依角色矩陣（6.8）逐一驗證允許與拒絕、偽造 `authorId` 無效、停用成員與未受邀帳號被拒、同裝置切換成員時資料不外洩
+- 無障礙：Playwright 搭配 axe-core 自動檢查主要頁面，每組主題色都要檢查色彩對比
+- 效能：CI 執行 Lighthouse（行動裝置模式），LCP、CLS、INP 與 bundle budgets 未達標即失敗
+
+### 12.3 基本監控
+
+第一版至少保留：同步開始與結束時間、成功與失敗數量、最後成功的 Delta Token、最後成功同步時間、`/Inbox` 待處理數量、互動寫入失敗與衝突重試次數、錯誤訊息、重試紀錄。前端可收集 Core Web Vitals（`web-vitals`）回報至 Backend。未來再視需求整合 Google Cloud Logging、Cloud Monitoring 或 Sentry。
+
+---
+
+## 十三、成本控制策略
+
+| 項目 | 成本策略 |
+|---|---|
+| OneDrive | 使用既有 1TB 訂閱，同時承擔資料倉儲與資料庫 |
+| GitHub | 應用程式原始碼託管，優先使用現有方案 |
+| GitHub Pages | 靜態網站部署 |
+| Cloud Run | 控制請求量與執行時間；排程以 Delta 同步為主 |
+| JSON Catalog | 避免額外資料庫服務 |
+| IndexedDB / Cache Storage | 降低重複下載；圖片以不可變快取鍵永久保存在裝置 |
+| AI Content Generation | 使用既有 Meta Muse / Grok |
+| RAG / Vector DB | 不部署 |
+
+**低成本不等於零成本**：Cloud Run 的請求、CPU、記憶體、對外流量，以及排程、Secret Manager 等服務仍需依實際用量估算。圖片若全經 Cloud Run 代理，可能成為未來主要流量成本來源，因此優先評估轉址至 Graph 預先授權下載網址，並以多尺寸衍生圖減少傳輸量。內容直接寫入 OneDrive 後，資料路徑維持在既有 1TB 儲存與 Graph API 範圍內。
+
+---
+
+## 十四、建議開發路線
+
+| Phase | 目標 | 主要交付 |
+|---|---|---|
+| 0. Architecture & PoC | 驗證核心技術可行性 | Graph OAuth、成員登入與 Token 驗證、Cloud Run、OneDrive 讀寫、Agent 直接寫入、Delta Query、受保護圖片的傳遞與快取方式 |
+| 1. Content Pipeline | 建立可靠的內容歸檔流程 | OneDrive 直接寫入、圖片說明 sidecar 驗證、Content ID、衍生圖、Catalog |
+| 2. Reader MVP | 建立可用的電子書閱讀器 | Angular 22 專案骨架、MCP 與 AGENTS.md、主題切換、Markdown、Gallery、圖片詳情與說明 |
+| 3. Family Interaction & Knowledge | 家庭互動與知識管理 | 成員邀請與角色、點讚、留言與回覆、Outbox 離線佇列、Tag、搜尋、收藏、閱讀紀錄 |
+| 4. Experience & Operations | 完善長期使用體驗 | 轉場與手勢打磨、效能指標達標、監控、備份 |
+
+Phase 0 最重要：若個人 OneDrive 的授權與無人值守同步無法達到需求，或 Meta Muse／Grok Bot 無法穩定寫入指定資料夾，就需調整存取策略。不建議在確認前投入大量時間開發完整前端。
+
+Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、View Transitions、骨架畫面、效能 budgets、主題系統），避免後期才補救。
+
+---
+
+## 十五、已決定與尚未決定的事項
+
+### 已確認
+- 個人長期使用，重視架構與維護品質
+- AI 每日產生 Markdown 與圖片，每張圖片附帶說明
+- Meta Muse 透過 Microsoft Graph 直接寫入 OneDrive
+- Grok Bot 透過原生 OneDrive 連線直接寫入
+- OneDrive Personal 1TB 同時是資料倉儲與資料庫
+- GitHub 用於應用程式原始碼、GitHub Pages 與 GitHub Actions CI
+- Backend 採用單一服務、內部模組化
+- JSON Catalog 採增量更新與年度分割，並存放於 OneDrive
+- 前端採用 Angular 22（Standalone、Signals、Zoneless），以 Angular CLI MCP Server 作為 AI 開發工具鏈
+- UI 採用 Angular Material 3 + Angular Aria，支援主題色與明暗模式切換
+- 流暢操作體驗是前端第一優先非功能需求，採 Local-first 設計
+- 圖片、說明、互動紀錄以 Content ID 關聯；互動資料依內容分檔，與 Catalog 分離
+- 點讚與留言開放多位家庭成員使用，採邀請制與 owner／admin／member／viewer 角色權限
+- 成員登入與 OneDrive 授權分離：家人只證明身分，OneDrive 一律由 Backend 以擁有者授權存取
+- 偏好設定、書籤、閱讀進度為每位成員各自一份
+- 閱讀器提供 Tag、標題與關鍵字搜尋
+- 不需要 RAG
+- 成本控制是重要原則
+
+### 已選定方向，但仍需技術驗證
+- Angular PWA 在 GitHub Pages 上的部署與深層連結
+- FastAPI + Cloud Run
+- Microsoft Graph OAuth
+- 成員以 Microsoft 個人帳號經 Entra ID 應用程式註冊登入
+- OneDrive Delta Query
+- IndexedDB 離線快取與 Outbox 寫入佇列
+- 圖片傳遞方式（代理或轉址）與 Service Worker 快取
+- Meta Muse Graph 寫入與 Grok Bot 原生 OneDrive 寫入
+
+### 尚待詳細設計
+1. JSON Catalog 的正式 Schema（以 5.2、5.3 為起點）
+2. OneDrive 直接寫入規範：`/Inbox` 或直寫 `/Content`、目錄、檔名、sidecar Metadata
+3. Microsoft Graph Token 的安全保存方式
+4. 衍生圖尺寸、格式（WebP／AVIF）與下載策略
+5. Markdown 與圖片說明全文搜尋是否納入第一版
+6. 同一成員跨裝置的閱讀進度與偏好設定同步
+7. 多 Agent 寫入衝突、鎖定與 ETag 處理
+8. OneDrive Delta 同步、失敗重試與 `/Inbox` 清理政策
+9. OneDrive 內容與 Catalog 的對帳及重建流程
+10. 備份與災難恢復策略
+11. 最低限度的監控與告警
+12. 是否支援 Microsoft 以外的登入方式（例如 Google 帳號，給沒有 Microsoft 帳號的家人）
+13. 新留言與回覆的通知方式：App 內未讀標記，或加上 Web Push 推播（iOS 需加入主畫面才支援）
+14. 圖片說明是否允許在 App 內編輯（目前規劃僅 owner；影響 `meta.json` 寫入權限與版本紀錄）
+15. 預設主題色清單與品牌色
+16. 成員資料的保留政策：成員停用或退出後，其留言保留、匿名化或刪除
+
+---
+
+## 十六、對整體架構的最終評價
+
+平台可定位為：**OneDrive-Native, Catalog-Driven, Local-first Family Knowledge Platform**
+
+- **OneDrive-Native**：Meta Muse 與 Grok Bot 直接將內容寫入 OneDrive；OneDrive 同時是資料倉儲與資料庫
+- **Catalog-Driven**：以分割式 JSON 索引管理內容，而非傳統資料庫服務
+- **Local-first PWA**：以 Angular 22 + Material 3 + Aria 提供接近原生 App 的流暢、無障礙、可換主題的跨裝置體驗
+- **Content-ID Centric**：圖片、說明、互動紀錄以單一穩定 Content ID 關聯，各自獨立演進
+- **Family-shared**：家庭成員以邀請制加入，依角色共同點讚、留言；身分與 OneDrive 存取權完全分離
+- **Modular Backend**：以單一 FastAPI Backend 管理 OneDrive 變更偵測、索引、Catalog、互動與內容服務
+- **GitHub for Engineering**：GitHub 負責原始碼、Pages 與 CI；Angular CLI MCP Server 確保 AI 產生的程式碼符合最新最佳實踐
+
+### 建議
+
+目前不需要大幅修改技術堆疊，也不需要增加更多服務。內容改由 AI Agent 直接寫入 OneDrive 後，資料路徑更短、責任更清楚。下一階段從 Solution Architecture 進入 Engineering Architecture，優先處理：
+
+1. **Microsoft Graph PoC**：確認個人 OneDrive 能可靠完成長期自動化存取，並驗證 Meta Muse Graph 寫入、Grok Bot 原生寫入、Backend Delta 同步，以及圖片傳遞與快取方式
+2. **Content & Interaction Schema**：定義內容識別、圖片說明 sidecar、Catalog 分割與版本機制、互動檔與摘要格式，以及 OneDrive 直接寫入規範
+3. **Sync State Machine**：定義從 OneDrive `/Inbox` 偵測、內容歸檔、Catalog 更新到 Manifest 發布的狀態、重試與恢復流程
+4. **Frontend Foundation**：建立 Angular 22 專案骨架、`.cursor/mcp.json` 與 `AGENTS.md`、Local-first 資料層、主題系統與效能 budgets
+
+**沿用並簡化後的 V2 核心架構，下一版定位為「V3 Engineering Architecture」，重點不是加入更多技術，而是把現有設計做到可驗證、可恢復、可擴充、可長期維護，並且用起來流暢。**
