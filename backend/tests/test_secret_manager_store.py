@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import pytest
 from google.api_core.exceptions import NotFound
 
-from ai_ebook.config import Settings
-from ai_ebook.main import build_token_store
-from ai_ebook.onedrive import FileTokenStore, SecretManagerTokenStore
+from ng_den.config import Settings
+from ng_den.main import build_token_store
+from ng_den.onedrive import FileTokenStore, SecretManagerTokenStore
 
 
 class FakeSecretManagerClient:

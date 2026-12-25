@@ -11,19 +11,19 @@
 
 ```powershell
 # 幫自己開通
-uv run python -m ai_ebook.cli agents create --handle shaolin --name "Shaolin" --source meta-muse
+uv run python -m ng_den.cli agents create --handle shaolin --name "Shaolin" --source meta-muse
 
 # 幫家人開通（每位家人各自一把，memberHandle 用小寫英文/數字/連字號）
-uv run python -m ai_ebook.cli agents create --handle mom --name "媽媽" --source meta-muse
+uv run python -m ng_den.cli agents create --handle mom --name "媽媽" --source meta-muse
 
 # 查看目前所有 Agent（只顯示金鑰後 4 碼）
-uv run python -m ai_ebook.cli agents list
+uv run python -m ng_den.cli agents list
 
 # 若某把金鑰外洩或不再使用，立即撤銷（約 60 秒內全站生效）
-uv run python -m ai_ebook.cli agents revoke agt_01...
+uv run python -m ng_den.cli agents revoke agt_01...
 ```
 
-> 金鑰只在建立當下顯示一次，格式為 `aieb_agt_<ULID>_<secret>`。後端只會把雜湊值存進 OneDrive 的 `/AI-E-Book/System/ingestion-agents.json`。
+> 金鑰只在建立當下顯示一次，格式為 `aieb_agt_<ULID>_<secret>`。後端只會把雜湊值存進 OneDrive 的 `/ng-den/System/ingestion-agents.json`。
 
 ---
 
@@ -34,7 +34,7 @@ uv run python -m ai_ebook.cli agents revoke agt_01...
 - `<AGENT_BEARER_KEY>`：用上面 CLI 幫該位家人產生的專屬金鑰
 
 ```markdown
-你正在協助將文章或圖片（附完整說明）投遞到「AI-E-Book」家庭知識庫。
+你正在協助將文章或圖片（附完整說明）投遞到「ng-den」家庭知識庫。
 請一律透過下方的受限投遞閘道（Ingestion Gateway）以 HTTPS POST 提交，不要直接存取 OneDrive 或 Microsoft Graph。
 
 ### 連線資訊

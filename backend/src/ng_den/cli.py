@@ -2,9 +2,9 @@
 
 Usage (from ``backend/``)::
 
-    uv run python -m ai_ebook.cli agents create --handle shaolin --name "Shaolin" --source meta-muse
-    uv run python -m ai_ebook.cli agents list
-    uv run python -m ai_ebook.cli agents revoke agt_01...
+    uv run python -m ng_den.cli agents create --handle shaolin --name "Shaolin" --source meta-muse
+    uv run python -m ng_den.cli agents list
+    uv run python -m ng_den.cli agents revoke agt_01...
 """
 
 from __future__ import annotations
@@ -16,14 +16,14 @@ from datetime import datetime
 
 import httpx
 
-from ai_ebook.agents import (
+from ng_den.agents import (
     HANDLE_RE,
     OneDriveAgentRegistryStore,
     new_agent_record,
 )
-from ai_ebook.config import Settings
-from ai_ebook.main import build_token_store
-from ai_ebook.onedrive import GRAPH_BASE_URL, MicrosoftAuthService, OneDriveAdapter
+from ng_den.config import Settings
+from ng_den.main import build_token_store
+from ng_den.onedrive import GRAPH_BASE_URL, MicrosoftAuthService, OneDriveAdapter
 
 
 async def _run_agents(args: argparse.Namespace) -> int:
@@ -96,7 +96,7 @@ async def _run_agents(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ai-ebook-admin", description="AI-E-Book owner admin CLI")
+    parser = argparse.ArgumentParser(prog="ai-ebook-admin", description="ng-den owner admin CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
     agents = sub.add_parser("agents", help="Manage Ingestion Gateway agent keys")
