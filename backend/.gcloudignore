@@ -1,0 +1,10 @@
+.venv/
+.env
+.env.*
+!.env.example
+.onedrive-token.json
+*.onedrive-token.json
+__pycache__/
+.pytest_cache/
+tests/
+.git/
