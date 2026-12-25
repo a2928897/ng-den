@@ -1,6 +1,6 @@
-# 個人 AI 數位知識與電子書平台：整體架構規劃 V2.3
+# AI-E-Book：AI 數位知識與電子書平台 整體架構規劃 V2.3
 
-> Personal AI Knowledge Platform（261217 電子書 App）
+> 產品名稱：**AI-E-Book**（程式碼庫：`AI-E-Book`；OneDrive 資料根目錄：`/AI-E-Book`）
 > 本文可作為後續 **V3 架構設計、技術規格制定，以及交給 Grok Build 開發的基礎文件**。
 > **V2.2 變更重點**：取消 GitHub 內容中轉站，改以 OneDrive 作為資料倉儲與資料庫；Meta Muse 經 Microsoft Graph、Grok Bot 經原生 OneDrive 連線，直接寫入內容。
 > **V2.3 變更重點**：
@@ -163,7 +163,7 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 ### 4.1 建議目錄架構
 
 ```text
-/PersonalKnowledgePlatform
+/AI-E-Book                                     ← OneDrive 根目錄下的資料根目錄
 │
 ├── /Inbox
 │   ├── /meta-muse
@@ -218,6 +218,8 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 ```
 
 這是建議的邏輯結構，正式目錄與命名仍可調整。年份資料夾一律依內容的 `createdAt` 決定，之後不再搬移。
+
+資料根目錄 `/AI-E-Book` 位於 OneDrive 根目錄，與程式碼庫（本機位於 OneDrive 的 `ShaolinProject/AI-E-Book`）是**兩個不同的資料夾**，正式內容不可放進程式碼庫。Backend 以設定值 `ONEDRIVE_ROOT=/AI-E-Book` 指定資料根目錄，不寫死在程式碼中。
 
 ### 4.2 寫入責任與並行控制
 
@@ -1218,7 +1220,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 
 ## 十六、對整體架構的最終評價
 
-平台可定位為：**OneDrive-Native, Catalog-Driven, Local-first Family Knowledge Platform**
+AI-E-Book 可定位為：**OneDrive-Native, Catalog-Driven, Local-first Family Knowledge Platform**
 
 - **OneDrive-Native**：Meta Muse 與 Grok Bot 直接將內容寫入 OneDrive；OneDrive 同時是資料倉儲與資料庫
 - **Catalog-Driven**：以分割式 JSON 索引管理內容，而非傳統資料庫服務
