@@ -24,6 +24,8 @@ from urllib.parse import quote
 import httpx
 
 GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
+SIMPLE_UPLOAD_LIMIT = 4 * 1024 * 1024
+UPLOAD_CHUNK_SIZE = 10 * 320 * 1024  # must be a multiple of 320 KiB
 
 
 class OneDriveError(RuntimeError):
@@ -402,6 +404,46 @@ class OneDriveAdapter:
         )
         data = response.json() if response.content else {}
         return DriveItem.from_graph(data)
+
+    async def upload_new_file(self, path: str, data: bytes, content_type: str) -> DriveItem:
+        """Create a file that must not exist yet (409 ``nameAlreadyExists`` otherwise).
+
+        Graph's simple upload is limited to 4 MB; larger files use an upload session.
+        """
+        if len(data) <= SIMPLE_UPLOAD_LIMIT:
+            response = await self._request(
+                "PUT",
+                f"/me/drive/root:{_graph_path(path)}:/content?@microsoft.graph.conflictBehavior=fail",
+                headers={"Content-Type": content_type},
+                content=data,
+            )
+            return DriveItem.from_graph(response.json())
+
+        session = await self._request(
+            "POST",
+            f"/me/drive/root:{_graph_path(path)}:/createUploadSession",
+            json_body={"item": {"@microsoft.graph.conflictBehavior": "fail"}},
+        )
+        upload_url = session.json()["uploadUrl"]
+        total = len(data)
+        result: dict = {}
+        for start in range(0, total, UPLOAD_CHUNK_SIZE):
+            chunk = data[start : start + UPLOAD_CHUNK_SIZE]
+            end = start + len(chunk) - 1
+            # The upload URL is pre-authenticated; it must not carry the bearer token.
+            response = await self.http.put(
+                upload_url,
+                content=chunk,
+                headers={"Content-Range": f"bytes {start}-{end}/{total}"},
+            )
+            if response.status_code >= 400:
+                raise OneDriveError(response.status_code, f"Upload session chunk failed ({response.status_code})")
+            if response.status_code in (200, 201):
+                result = response.json()
+        return DriveItem.from_graph(result)
+
+    async def delete_item(self, path: str) -> None:
+        await self._request("DELETE", f"/me/drive/root:{_graph_path(path)}:")
 
     async def download_text(self, path: str) -> str:
         # Graph answers content downloads with a 302 redirect to a
