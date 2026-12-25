@@ -70,6 +70,7 @@ cp .env.example .env
 - `ONEDRIVE_TOKEN_STORE`
 - `JWT_SECRET`
 - `OWNER_API_KEY`
+- `CORS_ALLOWED_ORIGINS`（完整模式；逗號分隔的瀏覽器來源，例如 GitHub Pages 來源。不可填 `*`）
 
 本機路徑、應用程式服務名稱、Cloud 專案、Cloud Run 服務名與網址，也只寫在 `backend/.env`，不要寫回倉庫。`backend/.env` 與 `backend/.onedrive-token.json` 不可提交。
 
@@ -102,7 +103,7 @@ npm start
 
 開發伺服器預設在 `http://localhost:4200/`，並把 `/api` 轉到本機後端 `http://127.0.0.1:8000`。正式建置前，在本機把 `frontend/src/environments/environment.ts` 的佔位 API 位址換成實際後端位址，不要把真實網址寫回倉庫。
 
-GitHub Pages 由 `.github/workflows/pages.yml` 在 `main` 建置並發布到 `https://a2928897.github.io/ng-den/`。API 位址來自 Actions 變數 `NG_DEN_API_BASE_URL`，擁有者必須自行設定；倉庫只保留佔位值。若 GitHub Pages 尚未開啟，擁有者需在倉庫 Settings → Pages 將來源設為 GitHub Actions。
+GitHub Pages 由 `.github/workflows/pages.yml` 在 `main` 建置並發布到 `https://a2928897.github.io/ng-den/`。API 位址來自 Actions 變數 `NG_DEN_API_BASE_URL`，擁有者必須自行設定；倉庫只保留佔位值。完整模式後端以環境變數 `CORS_ALLOWED_ORIGINS` 允許該 Pages 來源；實值只放在部署環境，不要寫回倉庫。若 GitHub Pages 尚未開啟，擁有者需在倉庫 Settings → Pages 將來源設為 GitHub Actions。
 
 ## 授權
 

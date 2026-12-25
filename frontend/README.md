@@ -13,6 +13,8 @@ API 位址來自環境檔，不要把真實服務網址寫進倉庫。
 
 建置正式版前，在本機或 GitHub Actions 變數設定實際後端位址。這個實值不要提交。擁有者必須在倉庫 Settings → Secrets and variables → Actions 建立變數 `NG_DEN_API_BASE_URL`。未設定時，Pages 仍會部署靜態畫面，但登入與內容請求會打到佔位位址。
 
+Pages 與後端不同來源。完整模式後端必須在部署環境設定 `CORS_ALLOWED_ORIGINS`，把 GitHub Pages 來源列入允許清單。這個實值不要寫進倉庫。
+
 ## 本機執行
 
 先啟動後端（見倉庫根目錄 README），再啟動前端：

@@ -8,6 +8,9 @@ Owner OneDrive / OAuth / inbox-sync routes require ``OWNER_API_KEY``
 (``X-Owner-Key`` or ``Authorization: Bearer``). A family member JWT is
 not accepted. PoC smoke-test routes stay off unless ``ENABLE_POC_ROUTES``
 is true, and still require the owner key.
+
+Full-mode reader CORS is an explicit allowlist from ``CORS_ALLOWED_ORIGINS``.
+Wildcard origins are ignored. Ingest mode does not add CORS.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
@@ -57,6 +61,18 @@ class PocFileWrite(BaseModel):
 OWNER_KEY_HEADER = "x-owner-key"
 OWNER_AUTH_REQUIRED = "需要擁有者授權"
 OWNER_AUTH_UNCONFIGURED = "Owner authorization is not configured"
+
+# Reader frontend uses Bearer tokens plus JSON and Idempotency-Key.
+# Allow credentials with an explicit origin list; never "*".
+READER_CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+READER_CORS_HEADERS = [
+    "Accept",
+    "Authorization",
+    "Content-Type",
+    "Idempotency-Key",
+    "If-None-Match",
+    "If-Match",
+]
 
 
 def _keys_match(provided: str, expected: str) -> bool:
@@ -206,6 +222,16 @@ def create_app(
     app.state.members = member_store
     app.state.library = library
     app.state.interactions = interactions
+
+    cors_origins = settings.cors_origin_list
+    if settings.app_mode != "ingest" and cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_credentials=True,
+            allow_methods=READER_CORS_METHODS,
+            allow_headers=READER_CORS_HEADERS,
+        )
 
     # -- health -----------------------------------------------------------
     @app.get("/health")

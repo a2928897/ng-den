@@ -20,6 +20,7 @@
 > 14. **本機密鑰（2026-12-25）**：`backend/.env` 與 `backend/.onedrive-token.json` 只存在本機檢出，不可提交或推送。Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token。需要這些本機值、路徑或部署識別時，讀取本機 `backend/.env`，不要把實值寫回倉庫；雲端 Agent 讀不到這些檔案。`backend/.env.example` 只列出變數名稱（見 9.1 與 `.cursor/rules/local-secrets.mdc`）
 > 15. **擁有者路由由後端拒絕（2026-12-26）**：完整模式的 OneDrive／OAuth／inbox-sync／PoC 路由必須由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入 JWT 不能列出、寫入或中斷 OneDrive，也不能觸發 inbox sync。PoC 路由預設關閉。投遞模式對這些路由維持 404。公開投遞服務不對匿名呼叫者提供 `/docs`、`/redoc`、`/openapi.json`。
 > 16. **開源授權（2026-12-26）**：本專案的開源授權是 MIT。授權全文見根目錄 `LICENSE`。
+> 17. **GitHub Pages 閱讀器跨來源呼叫後端（2026-12-26）**：正式閱讀器部署於 GitHub Pages，與 Cloud Run 後端不同來源。完整模式 Backend 必須以環境變數 `CORS_ALLOWED_ORIGINS` 設定明確來源允許清單，允許 GitHub Pages 來源的實際請求與預檢（含 `Authorization`、`Content-Type`、`Idempotency-Key` 等前端會送出的標頭，以及閱讀器使用的 HTTP 方法）。前端送出憑證或授權標頭時不得使用 `*`。擁有者路由仍由 `OWNER_API_KEY` 保護。投遞模式不放寬公開文件或閱讀器路由。
 
 ## 核心定位
 
@@ -954,6 +955,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 - 建置時設定正確的 `base-href`（若部署於子路徑）
 - GitHub Pages 不支援 SPA 路由回退，需將 `index.html` 複製為 `404.html`，讓直接開啟 `/gallery/img_…` 能正常載入
 - 安裝後的 PWA 由 Service Worker 處理導覽請求，深層連結離線也能開啟
+- 正式閱讀器與 Cloud Run 後端不同來源。完整模式 Backend 必須允許 GitHub Pages 來源（`https://a2928897.github.io`）的跨來源請求與預檢；允許清單由環境變數 `CORS_ALLOWED_ORIGINS` 設定，倉庫不寫入真實後端網址。前端以 Bearer Token 呼叫 API，預檢必須允許 `Authorization`、`Content-Type`、`Idempotency-Key` 以及閱讀器使用的 `GET`／`POST`／`PUT`／`PATCH`／`DELETE`。有憑證或授權標頭時不得使用 `*`。CORS 只開放瀏覽器讀取回應，不取代登入、擁有者金鑰或 Cloud Run 呼叫權限。
 
 ### 8.10 響應式版面（2026-12-25 確認）
 
@@ -1022,6 +1024,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 **設計考量**
 
 - GitHub Pages（`*.github.io`）與 Cloud Run（`*.run.app`）不同網域，HttpOnly Cookie 會被瀏覽器視為第三方 Cookie 而封鎖，因此使用 Bearer Token。若日後兩者改用同一個自訂網域（例如 `app.example.com` 與 `api.example.com`），可把 Refresh Token 改放 HttpOnly Cookie 以進一步降低 XSS 風險
+- 因此完整模式 Backend 必須對 GitHub Pages 來源啟用 CORS：允許清單來自 `CORS_ALLOWED_ORIGINS`，需涵蓋預檢與前端實際送出的授權標頭；不得在送出憑證或授權標頭時使用萬用字元 `*`。投遞模式服務不對瀏覽器閱讀器開放 CORS。
 - `tokenVersion` 檢查需要讀取成員狀態；Backend 可在執行個體記憶體快取 `members.json` 與 `credentials.json` 的 `tokenVersion`（例如 60 秒），避免每個請求都呼叫 Graph
 - 帳號數量在十人以內，以 OneDrive JSON 保存帳號完全足夠，不需要額外的資料庫或身分驗證服務
 - 不做「忘記密碼」寄信功能，改由 owner 重設，省去郵件服務
@@ -1061,6 +1064,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 - 除健康檢查、登入與更新 Token 外，閱讀器 API（含 Catalog 與圖片）都需要成員登入
 - 投遞 API 只接受投遞金鑰；成員 JWT 不能當投遞金鑰使用
 - 完整模式的 OneDrive／OAuth／inbox-sync／PoC 路由必須由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入不能列出、寫入或中斷 OneDrive，也不能觸發 inbox sync。PoC 路由預設關閉
+- 完整模式必須以 `CORS_ALLOWED_ORIGINS` 允許 GitHub Pages 來源呼叫閱讀器 API，包含預檢與前端授權標頭；CORS 不得放寬擁有者路由、成員登入或投遞模式的公開文件與閱讀器路由
 - 投遞模式不掛上述擁有者路由，呼叫時回 404。公開投遞服務不對匿名呼叫者提供 API 說明頁
 - 未知帳號登入只回通用錯誤，不透露帳號是否存在
 - Cloud Run 容器本地檔案不能當成永久狀態儲存
@@ -1252,6 +1256,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 本機密鑰只存在本機檢出：`backend/.env` 與 `backend/.onedrive-token.json` 不可提交或推送；Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token；需要本機值時在本機工作；`backend/.env.example` 只列出變數名稱（2026-12-25）
 - 擁有者 OneDrive／OAuth／inbox-sync／PoC 路由由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入 JWT 不能操作這些路由。PoC 路由預設關閉（2026-12-26）
 - 開源授權是 MIT（2026-12-26）
+- GitHub Pages 上的閱讀器必須能呼叫完整模式後端：以 `CORS_ALLOWED_ORIGINS` 設定明確來源允許清單，允許 Pages 來源的實際請求與預檢、前端授權標頭與閱讀器 HTTP 方法；有憑證或授權標頭時不得使用 `*`。擁有者路由仍由 `OWNER_API_KEY` 保護。投遞模式不因此放寬（2026-12-26）
 - AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
 
 ### 已選定方向，但仍需技術驗證
