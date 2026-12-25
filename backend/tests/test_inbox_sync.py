@@ -13,7 +13,7 @@ from ng_den.agents import AgentRegistry, new_agent_record
 from ng_den.cli import build_parser
 from ng_den.inbox_sync import InboxSync, watch_inbox
 from ng_den.main import create_app
-from test_archive import ROOT, FakeArchiveGraph, _adapter, _sidecar
+from test_archive import ROOT, FakeArchiveGraph, _adapter, _put_grouped_image, _sidecar
 
 
 OWNER = "usr_01MANTVSDQXPPA9RDRCXF4GY8A"
@@ -212,3 +212,21 @@ async def test_ingest_upload_archives_without_manual_cli(settings, token_store):
     assert len(articles) == 1
     catalog = json.loads(graph.files[f"{ROOT}/Catalog/private/{OWNER}/articles-2026.json"])
     assert catalog["items"][0]["title"] == "Muse auto"
+
+
+async def test_auto_sync_waits_for_complete_group_then_archives(settings, token_store):
+    graph = FakeArchiveGraph()
+    first = _put_grouped_image(graph, day="2026-12-26", slug="sync-01", order=1)
+    waiting = await _sync(settings, token_store, graph).run(trigger="watch")
+    assert waiting.archive.archived == []
+    assert f"{ROOT}/Inbox/2026-12-26/{first}.png" in graph.files
+
+    second = _put_grouped_image(graph, day="2026-12-26", slug="sync-02", order=2)
+    done = await _sync(settings, token_store, graph).run(trigger="watch")
+    assert done.archive.errors == []
+    assert len(done.archive.archived) == 1
+    assert f"{ROOT}/Inbox/2026-12-26/{first}.png" not in graph.files
+    assert f"{ROOT}/Inbox/2026-12-26/{second}.png" not in graph.files
+    catalog = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])
+    assert catalog["items"][0]["imageCount"] == 2
+    assert catalog["items"][0]["groupSlug"] == "garden-day"
