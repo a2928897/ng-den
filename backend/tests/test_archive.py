@@ -456,3 +456,217 @@ async def test_fresh_upload_waits_until_size_settles(settings, token_store):
     assert result.skipped
     assert body_path in graph.files
     assert meta_path in graph.files
+
+
+OTHER = "usr_01MANTVSDQXPPA9RDRCXF4GY8B"
+
+
+def _put_grouped_image(
+    graph: FakeArchiveGraph,
+    *,
+    day: str,
+    slug: str,
+    order: int,
+    total: int = 2,
+    group_slug: str = "bubu-day",
+    visibility: str = "family",
+    owner: str = OWNER,
+    handle: str = "shaolin",
+    tags: list[str] | None = None,
+    description: str | None = None,
+    color: tuple[int, int, int] = (40, 120, 200),
+) -> str:
+    name = f"muse--{handle}--{visibility}--{slug}"
+    graph.folders.add(f"{ROOT}/Inbox/{day}")
+    graph.put(f"{ROOT}/Inbox/{day}/{name}.png", _png(120, 80, color))
+    fields: dict = {
+        "title": f"Group frame {order}",
+        "caption": f"Frame {order}",
+        "alt": f"Grouped image {order}",
+        "visibility": visibility,
+        "ownerMemberId": owner,
+        "createdAt": f"{day}T08:00:00+08:00",
+        "tags": tags or ["life", "pets"],
+        "group": {"slug": group_slug, "order": order, "total": total},
+    }
+    if description is not None:
+        fields["description"] = description
+    elif order == 1:
+        fields["description"] = "The whole grouped post."
+    graph.put(f"{ROOT}/Inbox/{day}/{name}.meta.json", _sidecar(**fields))
+    return name
+
+
+async def test_complete_group_archives_as_one_post(settings, token_store):
+    graph = FakeArchiveGraph()
+    first = _put_grouped_image(graph, day="2026-12-19", slug="bubu-01", order=1, tags=["Life", "pets"])
+    second = _put_grouped_image(
+        graph, day="2026-12-19", slug="bubu-02", order=2, tags=["pets", "Evening"], color=(10, 20, 30)
+    )
+
+    result = await _job(settings, token_store, graph).run()
+
+    assert result.errors == []
+    assert len(result.archived) == 1
+    content_id = result.archived[0]["contentId"]
+    assert content_id.startswith("img_")
+    folder = f"{ROOT}/Content/Family/Images/2026/12/{content_id}"
+    assert f"{folder}/01/original.png" in graph.files
+    assert f"{folder}/01/display.webp" in graph.files
+    assert f"{folder}/01/thumb.webp" in graph.files
+    assert f"{folder}/02/original.png" in graph.files
+    assert f"{folder}/02/display.webp" in graph.files
+    assert f"{folder}/meta.json" in graph.files
+    assert f"{folder}/original.png" not in graph.files
+    with Image.open(io.BytesIO(graph.files[f"{folder}/01/display.webp"])) as display:
+        assert max(display.size) <= 1600
+    catalog = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])
+    assert len(catalog["items"]) == 1
+    item = catalog["items"][0]
+    assert item["id"] == content_id
+    assert item["imageCount"] == 2
+    assert item["groupSlug"] == "bubu-day"
+    assert item["tags"] == ["Life", "pets", "Evening"]
+    assert isinstance(item["blurhash"], str) and len(item["blurhash"]) > 6
+    assert item["dominantColor"].startswith("#")
+    assert len(item["storage"]["images"]) == 2
+    assert item["storage"]["images"][0]["blurhash"]
+    assert f"{ROOT}/Inbox/2026-12-19/{first}.png" not in graph.files
+    assert f"{ROOT}/Inbox/2026-12-19/{second}.png" not in graph.files
+    state = json.loads(graph.files[f"{ROOT}/System/ingestion-state.json"])
+    content_ids = {entry["contentId"] for entry in state["items"].values()}
+    assert content_ids == {content_id}
+
+
+async def test_incomplete_group_stays_in_inbox(settings, token_store):
+    graph = FakeArchiveGraph()
+    name = _put_grouped_image(graph, day="2026-12-20", slug="waiting-01", order=1, total=2)
+
+    result = await _job(settings, token_store, graph).run()
+
+    assert result.archived == []
+    assert result.errors == []
+    assert any(item["reason"] == "incomplete image group" for item in result.skipped)
+    assert f"{ROOT}/Inbox/2026-12-20/{name}.png" in graph.files
+    assert f"{ROOT}/Inbox/2026-12-20/{name}.meta.json" in graph.files
+    assert f"{ROOT}/Catalog/family/images-2026.json" not in graph.files
+    assert not any("/Content/Family/Images/" in path for path in graph.files)
+
+
+async def test_group_archives_after_the_last_image_arrives(settings, token_store):
+    graph = FakeArchiveGraph()
+    first = _put_grouped_image(graph, day="2026-12-21", slug="late-01", order=1)
+    first_run = await _job(settings, token_store, graph).run()
+    assert first_run.archived == []
+    assert f"{ROOT}/Inbox/2026-12-21/{first}.png" in graph.files
+
+    second = _put_grouped_image(graph, day="2026-12-21", slug="late-02", order=2, color=(80, 10, 10))
+    second_run = await _job(settings, token_store, graph).run()
+
+    assert second_run.errors == []
+    assert len(second_run.archived) == 1
+    assert f"{ROOT}/Inbox/2026-12-21/{first}.png" not in graph.files
+    assert f"{ROOT}/Inbox/2026-12-21/{second}.png" not in graph.files
+    catalog = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])
+    assert catalog["items"][0]["imageCount"] == 2
+
+
+async def test_same_slug_does_not_merge_across_visibility_or_owner(settings, token_store):
+    graph = FakeArchiveGraph()
+    _put_grouped_image(graph, day="2026-12-22", slug="fam-01", order=1, visibility="family")
+    _put_grouped_image(graph, day="2026-12-22", slug="fam-02", order=2, visibility="family")
+    _put_grouped_image(
+        graph,
+        day="2026-12-22",
+        slug="priv-01",
+        order=1,
+        visibility="private",
+        owner=OWNER,
+        handle="shaolin",
+    )
+    _put_grouped_image(
+        graph,
+        day="2026-12-22",
+        slug="priv-02",
+        order=2,
+        visibility="private",
+        owner=OWNER,
+        handle="shaolin",
+    )
+    _put_grouped_image(
+        graph,
+        day="2026-12-22",
+        slug="mom-01",
+        order=1,
+        visibility="family",
+        owner=OTHER,
+        handle="mom",
+        group_slug="bubu-day",
+    )
+    _put_grouped_image(
+        graph,
+        day="2026-12-22",
+        slug="mom-02",
+        order=2,
+        visibility="family",
+        owner=OTHER,
+        handle="mom",
+        group_slug="bubu-day",
+    )
+
+    result = await _job(settings, token_store, graph).run()
+
+    assert result.errors == []
+    assert len(result.archived) == 3
+    family = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])
+    private = json.loads(graph.files[f"{ROOT}/Catalog/private/{OWNER}/images-2026.json"])
+    assert len(family["items"]) == 2
+    assert {item["ownerMemberId"] for item in family["items"]} == {OWNER, OTHER}
+    assert all(item["imageCount"] == 2 and item["groupSlug"] == "bubu-day" for item in family["items"])
+    assert len(private["items"]) == 1
+    assert private["items"][0]["visibility"] == "private"
+    assert private["items"][0]["imageCount"] == 2
+
+
+async def test_grouped_rerun_reuses_content_id(settings, token_store):
+    graph = FakeArchiveGraph()
+    first_name = _put_grouped_image(graph, day="2026-12-23", slug="again-01", order=1)
+    second_name = _put_grouped_image(graph, day="2026-12-23", slug="again-02", order=2)
+    first_bytes = graph.files[f"{ROOT}/Inbox/2026-12-23/{first_name}.png"]
+    first_meta = graph.files[f"{ROOT}/Inbox/2026-12-23/{first_name}.meta.json"]
+    second_bytes = graph.files[f"{ROOT}/Inbox/2026-12-23/{second_name}.png"]
+    second_meta = graph.files[f"{ROOT}/Inbox/2026-12-23/{second_name}.meta.json"]
+
+    first = await _job(settings, token_store, graph).run()
+    content_id = first.archived[0]["contentId"]
+
+    graph.put(f"{ROOT}/Inbox/2026-12-23/{first_name}.png", first_bytes)
+    graph.put(f"{ROOT}/Inbox/2026-12-23/{first_name}.meta.json", first_meta)
+    graph.put(f"{ROOT}/Inbox/2026-12-23/{second_name}.png", second_bytes)
+    graph.put(f"{ROOT}/Inbox/2026-12-23/{second_name}.meta.json", second_meta)
+    second = await _job(settings, token_store, graph).run()
+
+    assert second.errors == []
+    assert second.reused[0]["contentId"] == content_id
+    folders = [
+        path
+        for path in graph.folders
+        if path.startswith(f"{ROOT}/Content/Family/Images/2026/12/img_") and path.count("/") == 7
+    ]
+    assert folders == [f"{ROOT}/Content/Family/Images/2026/12/{content_id}"]
+    catalog = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])
+    assert [item["id"] for item in catalog["items"]] == [content_id]
+
+
+async def test_group_catalog_failure_leaves_inbox_copies(settings, token_store):
+    graph = FakeArchiveGraph()
+    first = _put_grouped_image(graph, day="2026-12-24", slug="fail-01", order=1)
+    second = _put_grouped_image(graph, day="2026-12-24", slug="fail-02", order=2)
+    graph.fail_paths.add(f"{ROOT}/Catalog/family/images-2026.json")
+
+    result = await _job(settings, token_store, graph).run()
+
+    assert result.archived == []
+    assert result.errors
+    assert f"{ROOT}/Inbox/2026-12-24/{first}.png" in graph.files
+    assert f"{ROOT}/Inbox/2026-12-24/{second}.png" in graph.files
