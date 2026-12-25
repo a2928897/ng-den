@@ -1,0 +1,126 @@
+"""Shared fakes: a MockTransport stand-in for Microsoft Graph + Entra ID."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from urllib.parse import unquote
+
+import httpx
+import pytest
+
+from ai_ebook.config import Settings
+from ai_ebook.onedrive import GRAPH_BASE_URL, FileTokenStore
+
+
+class FakeGraph:
+    """Records every request and answers like Microsoft Graph would."""
+
+    def __init__(self) -> None:
+        self.seen: list[httpx.Request] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(request)
+        url = unquote(str(request.url))
+        method = request.method
+
+        # Entra ID token endpoint
+        if request.url.host == "login.microsoftonline.com":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "fake-access-token",
+                    "refresh_token": "fake-refresh-token",
+                    "expires_in": 3600,
+                    "token_type": "Bearer",
+                },
+            )
+
+        if url.endswith("/v1.0/me"):
+            return httpx.Response(
+                200,
+                json={"displayName": "Test Owner", "userPrincipalName": "owner@example.com", "id": "user-1"},
+            )
+
+        if url.endswith("/v1.0/me/drive"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "drive-1",
+                    "name": "OneDrive",
+                    "quota": {"total": 1000, "used": 90, "remaining": 910},
+                },
+            )
+
+        if "/delta" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {"id": "item-1", "name": "hello.txt", "eTag": '"etag-1"', "size": 5}
+                    ],
+                    "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?$deltatoken=abc",
+                },
+            )
+
+        if url.endswith(":/children"):
+            if method == "POST":
+                return httpx.Response(
+                    201,
+                    json={"id": "folder-1", "name": "Inbox", "eTag": '"folder-etag"', "folder": {}},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {"id": "item-1", "name": "hello.txt", "eTag": '"etag-1"', "size": 5},
+                        {"id": "folder-1", "name": "Inbox", "eTag": '"folder-etag"', "folder": {}},
+                    ]
+                },
+            )
+
+        if url.endswith(":/content"):
+            if method == "PUT":
+                if request.headers.get("if-match") == '"stale"':
+                    return httpx.Response(412, json={"error": {"code": "preconditionFailed"}})
+                return httpx.Response(
+                    200,
+                    json={"id": "item-1", "name": "hello.txt", "eTag": '"etag-2"', "size": 9},
+                )
+            return httpx.Response(200, text="hello poc")
+
+        # Single item by path: /me/drive/root:{path}:
+        name = url.rstrip(":").rstrip("/").split("/")[-1].split(":")[-1] or "root"
+        return httpx.Response(
+            200,
+            json={"id": "item-root", "name": name, "eTag": '"root-etag"', "folder": {}},
+        )
+
+
+@pytest.fixture
+def fake_graph() -> FakeGraph:
+    return FakeGraph()
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    return Settings(
+        _env_file=None,
+        ms_client_id="test-client-id",
+        ms_client_secret="test-secret",
+        ms_redirect_uri="http://localhost:8000/api/v1/auth/onedrive/callback",
+        onedrive_root="/AI-E-Book",
+        onedrive_token_file=tmp_path / ".onedrive-token.json",
+    )
+
+
+@pytest.fixture
+def token_store(settings: Settings) -> FileTokenStore:
+    return FileTokenStore(settings.onedrive_token_file)
+
+
+def make_http_client(fake_graph: FakeGraph) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        base_url=GRAPH_BASE_URL,
+        transport=httpx.MockTransport(fake_graph.handler),
+        timeout=10.0,
+    )

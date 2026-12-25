@@ -1,0 +1,35 @@
+[project]
+name = "ai-e-book-backend"
+version = "0.1.0"
+description = "AI-E-Book FastAPI backend (Phase 0 PoC: Microsoft Graph / OneDrive)"
+requires-python = ">=3.12,<3.16"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "httpx>=0.27",
+    "pydantic-settings>=2.5",
+]
+
+[project.scripts]
+ai-ebook-backend = "ai_ebook.main:run"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_ebook"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.uv]
+package = true

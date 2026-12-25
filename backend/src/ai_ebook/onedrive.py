@@ -1,0 +1,323 @@
+"""Microsoft Graph / OneDrive adapter (Phase 0 PoC).
+
+Scope of this PoC — prove these work against a real personal OneDrive:
+- OAuth authorization-code flow + refresh-token exchange (owner only)
+- Read / write / list files and folders under the data root
+- ``eTag`` conditional writes (``If-Match``) and 412 conflict surfacing
+- Delta query feed
+
+This module is deliberately dependency-injectable: tests pass an
+``httpx.AsyncClient`` backed by ``httpx.MockTransport``, so the whole
+adapter can be verified without touching the real OneDrive.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+
+GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
+
+
+class OneDriveError(RuntimeError):
+    """A Graph API call failed."""
+
+    def __init__(self, status_code: int, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+class ConflictError(OneDriveError):
+    """HTTP 412 — the ``If-Match`` eTag no longer matches the stored file."""
+
+
+class NotAuthorizedError(OneDriveError):
+    """No refresh token has been stored yet (owner has not logged in)."""
+
+
+@dataclass(frozen=True)
+class DriveItem:
+    id: str
+    name: str
+    e_tag: str | None
+    size: int | None
+    is_folder: bool
+    modified_at: str | None = None
+
+    @classmethod
+    def from_graph(cls, data: dict) -> "DriveItem":
+        return cls(
+            id=data.get("id", ""),
+            name=data.get("name", ""),
+            e_tag=data.get("eTag"),
+            size=data.get("size"),
+            is_folder="folder" in data,
+            modified_at=(data.get("lastModifiedDateTime") or {}).get("dateTime")
+            if isinstance(data.get("lastModifiedDateTime"), dict)
+            else data.get("lastModifiedDateTime"),
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "eTag": self.e_tag,
+            "size": self.size,
+            "isFolder": self.is_folder,
+            "modifiedAt": self.modified_at,
+        }
+
+
+class FileTokenStore:
+    """Persists the refresh token to a local JSON file (PoC only)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def load_refresh_token(self) -> str | None:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            return None
+        token = data.get("refresh_token")
+        return token if isinstance(token, str) and token else None
+
+    def save_refresh_token(self, refresh_token: str) -> None:
+        self.path.write_text(
+            json.dumps({"refresh_token": refresh_token}, indent=2),
+            encoding="utf-8",
+        )
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)
+
+    @property
+    def has_token(self) -> bool:
+        return self.load_refresh_token() is not None
+
+
+class MicrosoftAuthService:
+    """Owner-only OAuth 2.0 authorization-code flow against Entra ID."""
+
+    def __init__(self, settings, token_store: FileTokenStore, http_client: httpx.AsyncClient) -> None:
+        self.settings = settings
+        self.token_store = token_store
+        self.http = http_client
+        self._state: str | None = None
+        self._access_token: str | None = None
+        self._access_token_expires_at: float = 0.0
+
+    @property
+    def token_endpoint(self) -> str:
+        return f"{self.settings.authority}/oauth2/v2.0/token"
+
+    def create_authorize_url(self) -> str:
+        self._state = secrets.token_urlsafe(16)
+        params = {
+            "client_id": self.settings.ms_client_id,
+            "response_type": "code",
+            "redirect_uri": self.settings.ms_redirect_uri,
+            "response_mode": "query",
+            "scope": " ".join(self.settings.scope_list),
+            "state": self._state,
+        }
+        query = "&".join(f"{k}={quote(v, safe='')}" for k, v in params.items())
+        return f"{self.settings.authority}/oauth2/v2.0/authorize?{query}"
+
+    def verify_state(self, state: str | None) -> bool:
+        return self._state is not None and state is not None and secrets.compare_digest(state, self._state)
+
+    async def _token_request(self, form: dict[str, str]) -> dict:
+        response = await self.http.post(self.token_endpoint, data=form)
+        if response.status_code >= 400:
+            raise OneDriveError(
+                response.status_code,
+                f"Token request failed: {response.text[:300]}",
+            )
+        return response.json()
+
+    def _cache_access_token(self, data: dict) -> str:
+        access_token = data["access_token"]
+        self._access_token = access_token
+        # Refresh a little early to avoid racing the expiry.
+        self._access_token_expires_at = time.time() + int(data.get("expires_in", 3600)) - 60
+        return access_token
+
+    async def exchange_code(self, code: str) -> dict:
+        data = await self._token_request(
+            {
+                "client_id": self.settings.ms_client_id,
+                "client_secret": self.settings.ms_client_secret,
+                "code": code,
+                "redirect_uri": self.settings.ms_redirect_uri,
+                "grant_type": "authorization_code",
+                "scope": " ".join(self.settings.scope_list),
+            }
+        )
+        refresh_token = data.get("refresh_token")
+        if refresh_token:
+            self.token_store.save_refresh_token(refresh_token)
+        self._cache_access_token(data)
+        return {"connected": True, "hasRefreshToken": bool(refresh_token)}
+
+    async def get_access_token(self) -> str:
+        if self._access_token and time.time() < self._access_token_expires_at:
+            return self._access_token
+        refresh_token = self.token_store.load_refresh_token()
+        if not refresh_token:
+            raise NotAuthorizedError(401, "OneDrive is not connected yet. Visit /api/v1/auth/onedrive/login first.")
+        data = await self._token_request(
+            {
+                "client_id": self.settings.ms_client_id,
+                "client_secret": self.settings.ms_client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+                "scope": " ".join(self.settings.scope_list),
+            }
+        )
+        # Microsoft may rotate the refresh token; always persist the newest one.
+        if data.get("refresh_token"):
+            self.token_store.save_refresh_token(data["refresh_token"])
+        return self._cache_access_token(data)
+
+
+def _graph_path(path: str) -> str:
+    """Encode a rooted OneDrive path for ``/me/drive/root:{path}:`` addressing."""
+    if not path.startswith("/"):
+        path = "/" + path
+    return quote(path, safe="/")
+
+
+class OneDriveAdapter:
+    """Thin async wrapper over the subset of Graph used by the PoC."""
+
+    def __init__(self, auth: MicrosoftAuthService, http_client: httpx.AsyncClient) -> None:
+        self.auth = auth
+        self.http = http_client
+
+    async def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        content: bytes | str | None = None,
+        json_body: dict | None = None,
+    ) -> httpx.Response:
+        token = await self.auth.get_access_token()
+        merged = {"Authorization": f"Bearer {token}", **(headers or {})}
+        response = await self.http.request(
+            method, url, headers=merged, content=content, json=json_body
+        )
+        if response.status_code == 412:
+            raise ConflictError(412, "eTag conflict (If-Match precondition failed). Re-read and retry.")
+        if response.status_code >= 400:
+            code = None
+            try:
+                code = response.json().get("error", {}).get("code")
+            except ValueError:
+                pass
+            raise OneDriveError(
+                response.status_code,
+                f"Graph {method} {url} failed ({response.status_code}): {response.text[:300]}",
+                code=code,
+            )
+        return response
+
+    # -- identity / drive -------------------------------------------------
+    async def get_me(self) -> dict:
+        response = await self._request("GET", "/me")
+        data = response.json()
+        return {
+            "displayName": data.get("displayName"),
+            "userPrincipalName": data.get("userPrincipalName"),
+            "id": data.get("id"),
+        }
+
+    async def get_drive(self) -> dict:
+        response = await self._request("GET", "/me/drive")
+        data = response.json()
+        quota = data.get("quota") or {}
+        return {
+            "id": data.get("id"),
+            "name": data.get("name"),
+            "quota": {
+                "total": quota.get("total"),
+                "used": quota.get("used"),
+                "remaining": quota.get("remaining"),
+            },
+        }
+
+    # -- items ------------------------------------------------------------
+    async def get_item_by_path(self, path: str) -> DriveItem:
+        response = await self._request("GET", f"/me/drive/root:{_graph_path(path)}:")
+        return DriveItem.from_graph(response.json())
+
+    async def list_children(self, path: str = "/") -> list[DriveItem]:
+        response = await self._request("GET", f"/me/drive/root:{_graph_path(path)}:/children")
+        return [DriveItem.from_graph(item) for item in response.json().get("value", [])]
+
+    async def ensure_folder(self, path: str) -> DriveItem:
+        """Create ``path`` (single level) if missing; return the folder item."""
+        try:
+            return await self.get_item_by_path(path)
+        except OneDriveError as exc:
+            if exc.status_code != 404:
+                raise
+        parent, _, name = path.rstrip("/").rpartition("/")
+        parent = parent or "/"
+        try:
+            response = await self._request(
+                "POST",
+                f"/me/drive/root:{_graph_path(parent)}:/children",
+                json_body={
+                    "name": name,
+                    "folder": {},
+                    "@microsoft.graph.conflictBehavior": "fail",
+                },
+            )
+        except OneDriveError as exc:
+            # Lost a race with another creator — the folder now exists.
+            if exc.code == "nameAlreadyExists":
+                return await self.get_item_by_path(path)
+            raise
+        return DriveItem.from_graph(response.json())
+
+    async def upload_text(
+        self, path: str, content: str | bytes, *, if_match: str | None = None
+    ) -> DriveItem:
+        headers = {"Content-Type": "text/plain; charset=utf-8"}
+        if if_match:
+            headers["If-Match"] = if_match
+        body = content.encode("utf-8") if isinstance(content, str) else content
+        response = await self._request(
+            "PUT", f"/me/drive/root:{_graph_path(path)}:/content", headers=headers, content=body
+        )
+        data = response.json() if response.content else {}
+        return DriveItem.from_graph(data)
+
+    async def download_text(self, path: str) -> str:
+        response = await self._request("GET", f"/me/drive/root:{_graph_path(path)}:/content")
+        return response.text
+
+    async def delta(self, path: str = "/") -> dict:
+        """Return one page of the delta feed plus continuation links."""
+        if path == "/":
+            url = "/me/drive/root/delta"
+        else:
+            url = f"/me/drive/root:{_graph_path(path)}:/delta"
+        response = await self._request("GET", url)
+        data = response.json()
+        return {
+            "items": [DriveItem.from_graph(item).to_dict() for item in data.get("value", [])],
+            "nextLink": data.get("@odata.nextLink"),
+            "deltaLink": data.get("@odata.deltaLink"),
+        }
