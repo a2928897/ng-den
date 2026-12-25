@@ -1,0 +1,26 @@
+.status {
+  display: grid;
+  gap: 12px;
+  padding: 24px 0;
+}
+
+.status h2,
+.status p {
+  margin: 0;
+}
+
+button {
+  min-height: 48px;
+  justify-self: start;
+}
+
+.skeleton {
+  height: 88px;
+  border-radius: 12px;
+  background: var(--mat-sys-surface-container-high);
+}
+
+.skeleton.short {
+  width: 70%;
+  height: 56px;
+}

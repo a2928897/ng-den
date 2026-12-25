@@ -1,0 +1,33 @@
+import { Component, inject } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { Catalog } from '../../core/catalog';
+import { PageStatus } from '../../shared/page-status/page-status';
+
+@Component({
+  selector: 'app-article-list',
+  imports: [RouterLink, PageStatus],
+  templateUrl: './article-list.html',
+  styleUrl: './article-list.scss',
+})
+export class ArticleList {
+  protected readonly catalog = inject(Catalog);
+
+  constructor() {
+    if (!this.catalog.loaded() && !this.catalog.loading()) {
+      void this.catalog.load();
+    }
+  }
+
+  protected formatDay(value: string): string {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return value;
+    }
+    return new Intl.DateTimeFormat('zh-TW', {
+      timeZone: 'Asia/Taipei',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+    }).format(date);
+  }
+}

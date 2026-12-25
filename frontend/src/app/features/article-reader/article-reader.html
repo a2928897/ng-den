@@ -1,0 +1,12 @@
+<article>
+  <p><a routerLink="/articles">返回文章列表</a></p>
+  <app-page-status [loading]="loading()" [error]="error()" (retry)="reload()" />
+  @if (!loading() && article(); as current) {
+    <h1>{{ current.catalog.title }}</h1>
+    @if (current.catalog.summary) {
+      <p class="summary">{{ current.catalog.summary }}</p>
+    }
+    <app-markdown-view [markdown]="current.markdown" />
+    <app-interaction-panel targetType="article" [targetId]="current.catalog.id" />
+  }
+</article>

@@ -1,0 +1,18 @@
+@if (loading()) {
+  <div class="status" role="status" aria-live="polite">
+    <mat-progress-bar mode="indeterminate" />
+    <p>載入中…</p>
+    <div class="skeleton" aria-hidden="true"></div>
+    <div class="skeleton short" aria-hidden="true"></div>
+  </div>
+} @else if (error()) {
+  <div class="status" role="alert">
+    <p>{{ error() }}</p>
+    <button mat-stroked-button type="button" (click)="retry.emit()">再試一次</button>
+  </div>
+} @else if (empty()) {
+  <div class="status">
+    <h2>{{ emptyTitle() }}</h2>
+    <p>{{ emptyDetail() }}</p>
+  </div>
+}

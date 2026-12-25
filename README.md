@@ -52,7 +52,7 @@ ng-den 是以 Angular 打造的閱讀器，也是一座可以自己住、或和�
 
 ## 本機執行
 
-目前倉庫裡可直接跑的是 FastAPI 後端。Angular 閱讀器仍在產品規格中，尚未放進這個倉庫。
+後端與 Angular 閱讀器都可以在本機啟動。API 位址由前端環境檔提供，倉庫裡只有佔位值。
 
 需要 Python 3.12 以上與 [uv](https://docs.astral.sh/uv/)。
 
@@ -91,6 +91,16 @@ uv run pytest -q
 ```
 
 擁有者可用命令列管理家人帳號與投遞金鑰，例如 `uv run family-admin list`。指令說明見後端原始碼與 `docs/MUSE_INGEST_GUIDE.md`。
+
+前端：
+
+```bash
+cd frontend
+npm install
+npm start
+```
+
+開發伺服器預設在 `http://localhost:4200/`，並把 `/api` 轉到本機後端 `http://127.0.0.1:8000`。正式建置前，在本機把 `frontend/src/environments/environment.ts` 的佔位 API 位址換成實際後端位址，不要把真實網址寫回倉庫。
 
 ## 授權
 

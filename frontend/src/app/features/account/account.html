@@ -1,0 +1,14 @@
+<section>
+  <h1>我的</h1>
+  @if (auth.member(); as member) {
+    <p class="name">
+      <span class="avatar" [style.background]="member.avatarColor" aria-hidden="true">
+        {{ member.displayName.slice(0, 1) }}
+      </span>
+      {{ member.displayName }}
+    </p>
+    <p>帳號：{{ member.username }}</p>
+    <p>角色：{{ member.role }}</p>
+  }
+  <button mat-stroked-button type="button" (click)="logout()">登出</button>
+</section>

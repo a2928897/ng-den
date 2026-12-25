@@ -1,0 +1,47 @@
+<a class="skip-link" href="#main">跳到主要內容</a>
+<div class="shell" [class.rail-layout]="layout.useRail()">
+  @if (layout.useRail()) {
+    <nav class="rail" aria-label="主要導覽">
+      <p class="brand">ng-den</p>
+      @for (item of destinations; track item.path) {
+        <a
+          class="rail-item"
+          [routerLink]="item.path"
+          routerLinkActive="active"
+          [routerLinkActiveOptions]="{ exact: item.exact }"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">{{ item.icon }}</span>
+          <span>{{ item.label }}</span>
+        </a>
+      }
+    </nav>
+  }
+
+  <div class="main-column">
+    <header class="topbar">
+      <p class="brand">ng-den</p>
+      @if (auth.member(); as member) {
+        <p class="who">{{ member.displayName }}</p>
+      }
+    </header>
+    <main id="main" class="content" tabindex="-1">
+      <router-outlet />
+    </main>
+  </div>
+
+  @if (layout.compact()) {
+    <nav class="bottom-nav" aria-label="主要導覽">
+      @for (item of destinations; track item.path) {
+        <a
+          class="bottom-item"
+          [routerLink]="item.path"
+          routerLinkActive="active"
+          [routerLinkActiveOptions]="{ exact: item.exact }"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">{{ item.icon }}</span>
+          <span>{{ item.label }}</span>
+        </a>
+      }
+    </nav>
+  }
+</div>

@@ -1,0 +1,29 @@
+<section>
+  <h1>文章</h1>
+  <app-page-status
+    [loading]="catalog.loading()"
+    [error]="catalog.error()"
+    [empty]="catalog.loaded() && catalog.articles().length === 0"
+    emptyTitle="目前沒有文章"
+    emptyDetail="家庭文章歸檔後會列在這裡。"
+    (retry)="catalog.load()"
+  />
+  @if (!catalog.loading() && !catalog.error() && catalog.articles().length) {
+    <ul>
+      @for (article of catalog.articles(); track article.id) {
+        <li>
+          <a [routerLink]="['/articles', article.id]">
+            <strong>{{ article.title }}</strong>
+            <span>{{ formatDay(article.createdAt) }} · {{ article.source }}</span>
+            @if (article.summary) {
+              <span>{{ article.summary }}</span>
+            }
+            @if (article.visibility === 'private') {
+              <span class="badge">僅自己可見</span>
+            }
+          </a>
+        </li>
+      }
+    </ul>
+  }
+</section>

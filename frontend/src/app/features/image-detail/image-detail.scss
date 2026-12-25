@@ -1,0 +1,58 @@
+section,
+.notes,
+.media {
+  display: grid;
+  gap: 16px;
+}
+
+.detail {
+  display: grid;
+  gap: 16px;
+}
+
+.detail.two-pane {
+  grid-template-columns: minmax(0, 1.2fr) minmax(280px, 0.8fr);
+  align-items: start;
+}
+
+h1,
+p {
+  margin: 0;
+}
+
+a,
+button {
+  min-height: 48px;
+}
+
+a {
+  display: inline-flex;
+  align-items: center;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pager button {
+  min-width: 48px;
+  padding: 0 16px;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tags li {
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: var(--mat-sys-surface-container);
+}
