@@ -441,4 +441,4 @@ def test_family_routes_require_auth_except_login_refresh_and_health(settings, to
         assert client.get("/health").status_code == 200
         assert client.get("/api/v1/me").status_code == 401
         assert client.get("/api/v1/members").status_code == 401
-        assert client.get("/api/v1/auth/onedrive/login-url").status_code == 200
+        assert client.get("/api/v1/auth/onedrive/login-url").status_code == 401

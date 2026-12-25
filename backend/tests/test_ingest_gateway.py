@@ -430,4 +430,41 @@ async def test_ingest_app_mode_hides_poc_and_oauth_routes(fake_graph, settings, 
         ).status_code == 200
         assert (await client.get("/api/v1/onedrive/status")).status_code == 404
         assert (await client.get("/api/v1/auth/onedrive/login-url")).status_code == 404
+        assert (await client.get("/api/v1/auth/onedrive/login")).status_code == 404
+        assert (await client.get("/api/v1/auth/onedrive/callback")).status_code == 404
+        assert (await client.post("/api/v1/auth/onedrive/disconnect")).status_code == 404
+        assert (await client.get("/api/v1/onedrive/list")).status_code == 404
+        assert (await client.put("/api/v1/onedrive/poc-file", json={"name": "x.txt", "content": "x"})).status_code == 404
+        assert (await client.get("/api/v1/onedrive/delta")).status_code == 404
+        assert (await client.post("/api/v1/system/inbox-sync")).status_code == 404
+        assert (await client.get("/docs")).status_code == 404
+        assert (await client.get("/redoc")).status_code == 404
+        assert (await client.get("/openapi.json")).status_code == 404
     await http.aclose()
+
+
+async def test_member_jwt_is_not_an_ingest_key(fake_graph, settings, token_store):
+    from ng_den.family_auth import issue_token
+
+    app, http, _, _, _ = _make_gateway_app(fake_graph, settings, token_store, app_mode="ingest")
+    member_jwt = issue_token(
+        settings.jwt_secret,
+        user_id="usr_01JFX000000000000000000001",
+        role="member",
+        token_version=1,
+        token_type="access",
+        ttl_sec=900,
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        whoami = await client.get(
+            "/api/v1/ingest/whoami",
+            headers={"Authorization": f"Bearer {member_jwt}"},
+        )
+        submit = await client.post(
+            "/api/v1/ingest/items",
+            headers={"Authorization": f"Bearer {member_jwt}"},
+            json={"kind": "article", "slug": "x", "meta": {}, "file": {"contentBase64": "YQ=="}},
+        )
+    await http.aclose()
+    assert whoami.status_code == 401
+    assert submit.status_code == 401
