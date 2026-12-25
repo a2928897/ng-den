@@ -1,0 +1,68 @@
+"""Adapter-level tests against the mocked Graph transport."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from ai_ebook.onedrive import (
+    ConflictError,
+    MicrosoftAuthService,
+    OneDriveAdapter,
+)
+from conftest import FakeGraph, make_http_client
+
+
+def _adapter(settings, fake_graph: FakeGraph, token_store) -> OneDriveAdapter:
+    token_store.save_refresh_token("seed-refresh-token")
+    client = make_http_client(fake_graph)
+    auth = MicrosoftAuthService(settings, token_store, client)
+    return OneDriveAdapter(auth, client)
+
+
+async def test_upload_sends_if_match_header(settings, fake_graph, token_store):
+    adapter = _adapter(settings, fake_graph, token_store)
+    item = await adapter.upload_text("/AI-E-Book/_poc/hello.txt", "hello poc", if_match='"etag-1"')
+    assert item.e_tag == '"etag-2"'
+    put_requests = [r for r in fake_graph.seen if r.method == "PUT"]
+    assert put_requests and put_requests[0].headers.get("if-match") == '"etag-1"'
+
+
+async def test_upload_with_stale_etag_raises_conflict(settings, fake_graph, token_store):
+    adapter = _adapter(settings, fake_graph, token_store)
+    with pytest.raises(ConflictError):
+        await adapter.upload_text("/AI-E-Book/_poc/hello.txt", "x", if_match='"stale"')
+
+
+async def test_ensure_folder_returns_existing_without_create(settings, fake_graph, token_store):
+    adapter = _adapter(settings, fake_graph, token_store)
+    item = await adapter.ensure_folder("/AI-E-Book/Inbox")
+    assert item.is_folder is True
+    assert not [r for r in fake_graph.seen if r.method == "POST" and "graph.microsoft.com" in str(r.url)]
+
+
+async def test_delta_parses_items_and_link(settings, fake_graph, token_store):
+    adapter = _adapter(settings, fake_graph, token_store)
+    result = await adapter.delta("/AI-E-Book")
+    assert result["items"][0]["name"] == "hello.txt"
+    assert result["deltaLink"].endswith("$deltatoken=abc")
+
+
+async def test_access_token_is_cached_across_calls(settings, fake_graph, token_store):
+    adapter = _adapter(settings, fake_graph, token_store)
+    await adapter.get_me()
+    await adapter.get_me()
+    token_requests = [r for r in fake_graph.seen if "login.microsoftonline.com" in str(r.url)]
+    assert len(token_requests) == 1
+
+
+async def test_authorize_url_roundtrip_state(settings, fake_graph, token_store):
+    client = make_http_client(fake_graph)
+    auth = MicrosoftAuthService(settings, token_store, client)
+    url = auth.create_authorize_url()
+    from urllib.parse import parse_qs, urlparse
+
+    state = parse_qs(urlparse(url).query)["state"][0]
+    assert auth.verify_state(state)
+    assert not auth.verify_state("tampered")
+    assert isinstance(client, httpx.AsyncClient)

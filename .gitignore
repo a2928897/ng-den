@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+*.onedrive-token.json
+.onedrive-token.json
 
 # Python
 __pycache__/
