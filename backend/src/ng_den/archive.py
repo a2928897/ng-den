@@ -93,9 +93,16 @@ class _ParsedName:
 
 
 class ArchiveJob:
-    def __init__(self, adapter: OneDriveAdapter, root: str) -> None:
+    def __init__(
+        self,
+        adapter: OneDriveAdapter,
+        root: str,
+        *,
+        min_age_seconds: float = 0,
+    ) -> None:
         self.adapter = adapter
         self.root = root.rstrip("/") or "/ng-den"
+        self.min_age_seconds = min_age_seconds
         self._drive_id: str | None = None
         self._members_by_handle: dict[str, str] | None = None
         self._article_hash_index: dict[str, str] | None = None
@@ -141,6 +148,9 @@ class ArchiveJob:
             inbox_path = f"{folder}/{body.name}"
             if sidecar is None:
                 await self._record_error(state, result, inbox_path, "missing sidecar")
+                continue
+            if self._too_fresh(body) or self._too_fresh(sidecar):
+                result.skipped.append({"path": inbox_path, "reason": "upload still settling"})
                 continue
             try:
                 outcome = await self._archive_pair(day, folder, body, sidecar, by_name, state)
@@ -529,6 +539,18 @@ class ArchiveJob:
                 mapping[handle] = member_id
         self._members_by_handle = mapping
         return mapping
+
+    def _too_fresh(self, item: DriveItem) -> bool:
+        if self.min_age_seconds <= 0 or not item.modified_at:
+            return False
+        try:
+            modified = datetime.fromisoformat(item.modified_at.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if modified.tzinfo is None:
+            modified = modified.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - modified.astimezone(timezone.utc)).total_seconds()
+        return age < self.min_age_seconds
 
     async def _download_stable(self, path: str, listed: DriveItem | None) -> bytes:
         data = await self.adapter.download_bytes(path)
