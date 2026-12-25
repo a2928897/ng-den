@@ -19,15 +19,15 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ai_ebook.ids import new_id
-from ai_ebook.onedrive import OneDriveAdapter, OneDriveError
+from ng_den.ids import new_id
+from ng_den.onedrive import OneDriveAdapter, OneDriveError
 
 Source = Literal["meta-muse", "grok-bot"]
 
 SOURCE_PREFIX: dict[str, str] = {"meta-muse": "muse", "grok-bot": "grok"}
 
 HANDLE_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_KEY_RE = re.compile(r"^aieb_(agt_[0-9A-HJKMNP-TV-Z]{26})_([A-Za-z0-9_-]{43})$")
+_KEY_RE = re.compile(r"^(?:ngden|aieb)_(agt_[0-9A-HJKMNP-TV-Z]{26})_([A-Za-z0-9_-]{43})$")
 
 REGISTRY_FILENAME = "ingestion-agents.json"
 
@@ -66,7 +66,7 @@ def hash_secret(secret: str) -> str:
 def generate_agent_key(agent_id: str) -> tuple[str, str, str]:
     """Return ``(plaintext_key, key_hash, key_hint)``. Show the key once only."""
     secret = secrets.token_urlsafe(32)
-    return f"aieb_{agent_id}_{secret}", hash_secret(secret), secret[-4:]
+    return f"ngden_{agent_id}_{secret}", hash_secret(secret), secret[-4:]
 
 
 def parse_agent_key(token: str) -> tuple[str, str] | None:

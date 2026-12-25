@@ -11,10 +11,10 @@ import httpx
 import pytest
 from PIL import Image
 
-from ai_ebook.agents import AgentRegistry, new_agent_record
-from ai_ebook.config import Settings
-from ai_ebook.ingest_gateway import SlidingWindowRateLimiter
-from ai_ebook.main import create_app
+from ng_den.agents import AgentRegistry, new_agent_record
+from ng_den.config import Settings
+from ng_den.ingest_gateway import SlidingWindowRateLimiter
+from ng_den.main import create_app
 
 
 class InMemoryRegistrySource:
@@ -126,8 +126,8 @@ async def test_submit_article_writes_attributed_pair_and_blocks_duplicate(fake_g
         r = await client.post("/api/v1/ingest/items", headers=headers, json=payload)
         assert r.status_code == 201, r.text
         body = r.json()
-        assert body["path"] == "/AI-E-Book/Inbox/2026-12-25/muse--mom--private--shaolin-notes.md"
-        assert body["metaPath"] == "/AI-E-Book/Inbox/2026-12-25/muse--mom--private--shaolin-notes.meta.json"
+        assert body["path"] == "/ng-den/Inbox/2026-12-25/muse--mom--private--shaolin-notes.md"
+        assert body["metaPath"] == "/ng-den/Inbox/2026-12-25/muse--mom--private--shaolin-notes.meta.json"
         assert body["visibility"] == "private"
         assert body["submittedBy"]["memberHandle"] == "mom"
         assert body["submittedBy"]["memberName"] == "媽媽"
@@ -160,7 +160,7 @@ async def test_visibility_family_and_invalid_values(fake_graph, settings, token_
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         r = await client.post("/api/v1/ingest/items", headers=headers, json={**base, "visibility": "family"})
         assert r.status_code == 201, r.text
-        assert r.json()["path"] == "/AI-E-Book/Inbox/2026-12-25/muse--mom--family--family-recipe.md"
+        assert r.json()["path"] == "/ng-den/Inbox/2026-12-25/muse--mom--family--family-recipe.md"
         stored = json.loads(fake_graph.files[r.json()["metaPath"]]["content"].decode("utf-8"))
         assert stored["visibility"] == "family"
 

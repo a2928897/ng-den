@@ -1,4 +1,4 @@
-"""AI-E-Book backend."""
+"""ng-den backend."""
 
 __all__ = ["__version__"]
 

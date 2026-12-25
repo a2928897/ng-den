@@ -1,8 +1,8 @@
-"""AI-E-Book backend — Phase 0 PoC entry point.
+"""ng-den backend — Phase 0 PoC entry point.
 
 Run locally (from ``backend/``)::
 
-    uv run uvicorn ai_ebook.main:app --port 8000
+    uv run uvicorn ng_den.main:app --port 8000
 
 Then open http://localhost:8000/api/v1/auth/onedrive/login in a browser
 to connect the owner's OneDrive, and use the ``/api/v1/onedrive/*``
@@ -18,10 +18,10 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
-from ai_ebook.agents import AgentRegistrySource, CachedAgentRegistry, OneDriveAgentRegistryStore
-from ai_ebook.config import Settings
-from ai_ebook.ingest_gateway import SlidingWindowRateLimiter, build_ingest_router
-from ai_ebook.onedrive import (
+from ng_den.agents import AgentRegistrySource, CachedAgentRegistry, OneDriveAgentRegistryStore
+from ng_den.config import Settings
+from ng_den.ingest_gateway import SlidingWindowRateLimiter, build_ingest_router
+from ng_den.onedrive import (
     GRAPH_BASE_URL,
     ConflictError,
     FileTokenStore,
@@ -95,7 +95,7 @@ def create_app(
             if own_client:
                 await client.aclose()
 
-    app = FastAPI(title="AI-E-Book Backend", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="ng-den Backend", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.auth = auth
     app.state.adapter = adapter
@@ -107,7 +107,7 @@ def create_app(
     async def health() -> dict:
         return {
             "status": "ok",
-            "service": "ai-e-book-backend",
+            "service": "ng-den-backend",
             "mode": settings.app_mode,
         }
 
@@ -191,7 +191,7 @@ def create_app(
         return {"root": created_root.to_dict(), "folders": folders}
 
     @app.get("/api/v1/onedrive/list")
-    async def list_items(path: str = Query(default="/AI-E-Book")) -> dict:
+    async def list_items(path: str = Query(default="/ng-den")) -> dict:
         _require_configured(settings)
         try:
             items = await adapter.list_children(path)
@@ -241,7 +241,7 @@ app = create_app()
 def run() -> None:
     import uvicorn
 
-    uvicorn.run("ai_ebook.main:app", host="127.0.0.1", port=8000, reload=False)
+    uvicorn.run("ng_den.main:app", host="127.0.0.1", port=8000, reload=False)
 
 
 if __name__ == "__main__":

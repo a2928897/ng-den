@@ -8,8 +8,8 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
-from ai_ebook.config import Settings
-from ai_ebook.onedrive import GRAPH_BASE_URL, FileTokenStore
+from ng_den.config import Settings
+from ng_den.onedrive import GRAPH_BASE_URL, FileTokenStore
 
 
 class FakeGraph:
@@ -115,7 +115,7 @@ def settings(tmp_path: Path) -> Settings:
         ms_client_id="test-client-id",
         ms_client_secret="test-secret",
         ms_redirect_uri="http://localhost:8000/api/v1/auth/onedrive/callback",
-        onedrive_root="/AI-E-Book",
+        onedrive_root="/ng-den",
         onedrive_token_file=tmp_path / ".onedrive-token.json",
     )
 
