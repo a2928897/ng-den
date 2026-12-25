@@ -211,11 +211,17 @@ class OneDriveAdapter:
         headers: dict[str, str] | None = None,
         content: bytes | str | None = None,
         json_body: dict | None = None,
+        follow_redirects: bool = False,
     ) -> httpx.Response:
         token = await self.auth.get_access_token()
         merged = {"Authorization": f"Bearer {token}", **(headers or {})}
         response = await self.http.request(
-            method, url, headers=merged, content=content, json=json_body
+            method,
+            url,
+            headers=merged,
+            content=content,
+            json=json_body,
+            follow_redirects=follow_redirects,
         )
         if response.status_code == 412:
             raise ConflictError(412, "eTag conflict (If-Match precondition failed). Re-read and retry.")
@@ -305,7 +311,12 @@ class OneDriveAdapter:
         return DriveItem.from_graph(data)
 
     async def download_text(self, path: str) -> str:
-        response = await self._request("GET", f"/me/drive/root:{_graph_path(path)}:/content")
+        # Graph answers content downloads with a 302 redirect to a
+        # pre-authenticated download URL, so redirects must be followed
+        # (httpx strips the Authorization header on cross-host redirects).
+        response = await self._request(
+            "GET", f"/me/drive/root:{_graph_path(path)}:/content", follow_redirects=True
+        )
         return response.text
 
     async def delta(self, path: str = "/") -> dict:
