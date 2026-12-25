@@ -44,7 +44,7 @@ ng-den 是以 Angular 打造的閱讀器，也是一座可以自己住、或和�
 | OneDrive | 文章、圖片、說明、目錄與成員資料的唯一存放處 |
 | Microsoft Graph | 僅後端以擁有者授權存取 OneDrive |
 | Cloud Run | 後端的雲端執行環境；密鑰放在 Secret Manager |
-| GitHub | 原始碼與後續的靜態前端部署、測試 |
+| GitHub | 原始碼、GitHub Pages 靜態前端與測試 |
 
 內容進入收件匣後由後端驗證並歸檔。沒有原生雲端連線的產生端，經受限投遞閘道送入；有原生連線的產生端可直接寫入收件匣。家人永遠不會直接取得 OneDrive 權限。
 
@@ -101,6 +101,8 @@ npm start
 ```
 
 開發伺服器預設在 `http://localhost:4200/`，並把 `/api` 轉到本機後端 `http://127.0.0.1:8000`。正式建置前，在本機把 `frontend/src/environments/environment.ts` 的佔位 API 位址換成實際後端位址，不要把真實網址寫回倉庫。
+
+GitHub Pages 由 `.github/workflows/pages.yml` 在 `main` 建置並發布到 `https://a2928897.github.io/ng-den/`。API 位址來自 Actions 變數 `NG_DEN_API_BASE_URL`，擁有者必須自行設定；倉庫只保留佔位值。若 GitHub Pages 尚未開啟，擁有者需在倉庫 Settings → Pages 將來源設為 GitHub Actions。
 
 ## 授權
 
