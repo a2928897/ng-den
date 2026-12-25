@@ -14,6 +14,9 @@
 > 8. **投遞路徑分流與高資安防線（2026-12-25）**：Meta Muse 無原生 OneDrive 連接器，不直接接入 Microsoft Graph，改經由 **Backend 受限投遞閘道（Ingestion Gateway）** 推送至 `/Inbox`；Grok Bot 維持原生 OneDrive 連線直寫 `/Inbox`。閘道採用獨立金鑰／簽章驗證、嚴格檔案與圖片解碼檢查、速率限制與稽核日誌（3.1.1）
 > 9. **多家人 Agent 歸屬標記與前端主導快取同步（2026-12-25）**：每位家人的 Muse 各自持有獨立可撤銷金鑰，閘道自動以 `{prefix}--{memberHandle}--{visibility}--{slug}` 命名並在 sidecar 寫入 `submittedBy` 所屬人員標記（詳見 `docs/MUSE_INGEST_GUIDE.md`）；前端以 `manifest.json` 主導比對，採本機永久快取（不可變媒體）＋增量同步（`since` / `sinceVersion`）＋歷史年份分區按需載入，避免重複請求後端（詳見 `docs/CONTENT_SCHEMA.md` 3.4）
 > 10. **內容權限分區（2026-12-25）**：新增 `visibility` 屬性（`private` 預設／`family`），Muse 推送時宣告、檔名帶權限段供人眼辨識，但權限判斷一律以 sidecar／Catalog 欄位為準；正式庫拆為 `/Content/Family` 與 `/Content/Private/{memberId}`、Catalog 拆為 `family` 與 `private/{memberId}` 分區。擁有者也不得檢視他人的私人內容，私人內容僅本人登入後在其專區可見（詳見 `docs/CONTENT_SCHEMA.md` 第 0、2、3 節）
+> 11. **Inbox 自動歸檔（2026-12-25）**：內容進入 `/Inbox` 後由 Backend 自動驗證並歸檔。Muse 投遞閘道在寫入成功後立即歸檔；直接寫入 `/Inbox` 的檔案由 Backend 監看偵測。組圖未到齊時等待，不提前歸檔（3.1.2）
+> 12. **組圖合併歸檔（2026-12-25）**：同一日期、同一擁有者、同一 `visibility`、同一 `group.slug` 的圖片，在 `order` 全部到齊後合併為一篇組圖貼文；未到齊的組圖留在 `/Inbox`（3.1.3）
+> 13. **閱讀器響應式版面（2026-12-25）**：閱讀器 UI 必須具備良好的響應式版面。手機是主要畫面；平板直向與桌面也必須正確顯示（8.10）
 
 ## 核心定位
 
@@ -137,6 +140,24 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 | **檔案內容與圖片防禦** | 不只看副檔名：檢查 Magic Bytes 並以圖片函式庫（Pillow）實際解碼驗證，衍生圖重新編碼為 WebP；拒絕損毀檔、偽裝圖片、SVG（可能含腳本）或 Polyglot 檔案 |
 | **惡意訊息／XSS 防禦** | 文字與 JSON 強制 UTF-8 與 Schema 驗證；前端渲染 Markdown 與圖片說明前一律嚴格 sanitize |
 | **速率限制與稽核** | 單一 Agent 設定寫入頻率上限（例如每分鐘 60 次，超過回 `429`）；每次推送記錄時間、來源、IP、檔名、SHA-256 與核准／拒絕原因（絕不記錄金鑰） |
+
+#### 3.1.2 Inbox 自動歸檔（2026-12-25 確認）
+
+內容進入 `/Inbox` 後，Backend **自動**完成驗證並歸檔至 `/Content` 與 Catalog，不需人工執行歸檔指令。
+
+- **Muse 投遞閘道**：成功寫入 `/Inbox` 後，同一流程接著執行 Inbox 歸檔
+- **直接寫入 `/Inbox` 的檔案**（例如 Grok Bot 以原生 OneDrive 連線寫入）：由 Backend 監看偵測後歸檔
+- **組圖**：未到齊時等待整組到齊，不提前歸檔（見 3.1.3）
+
+歸檔失敗的項目保留在 `/Inbox`，待下次同步重試。清理 `/Inbox` 仍只在內容已寫入 `/Content` 且 Catalog 更新成功後進行。
+
+#### 3.1.3 組圖合併歸檔（2026-12-25 確認）
+
+同一日期資料夾、同一擁有者、同一 `visibility`、同一 `group.slug` 的圖片，視為一篇組圖貼文：
+
+- 必須每一個 `order` 都到齊，才合併歸檔為**一篇**貼文（共用一組點讚與留言）
+- 尚未到齊的組圖**留在 `/Inbox`**，不拆成多篇單圖，也不提前歸檔
+- 未帶 `group` 的單張圖片仍依既有流程獨立歸檔
 
 **OneDrive 的定位**：同時是 **Data Warehouse** 與 **Database**。永久保存 Markdown、圖片、圖片說明、未來支援的內容，並以 JSON 保存 Catalog、UserData 與系統狀態。OneDrive 是唯一真相來源（Single Source of Truth）。
 
@@ -930,6 +951,14 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 - GitHub Pages 不支援 SPA 路由回退，需將 `index.html` 複製為 `404.html`，讓直接開啟 `/gallery/img_…` 能正常載入
 - 安裝後的 PWA 由 Service Worker 處理導覽請求，深層連結離線也能開啟
 
+### 8.10 響應式版面（2026-12-25 確認）
+
+閱讀器 UI 必須支援良好的響應式版面。
+
+- **手機是主要畫面**，閱讀、點讚與留言都必須在手機上完整可用
+- **平板直向**與**桌面**也必須正確顯示
+- 手機版使用底部導覽列，平板與桌面使用 Navigation Rail／Sidenav（見 8.4）；圖片詳情頁在平板與桌面改為左右兩欄（見 8.7）
+
 ---
 
 ## 九、Microsoft Graph 與身分驗證
@@ -1204,6 +1233,9 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 閱讀器提供 Tag、標題與關鍵字搜尋
 - 不需要 RAG
 - 成本控制是重要原則
+- 內容進入 `/Inbox` 後自動歸檔：Muse 投遞寫入成功後立即歸檔，直接寫入 `/Inbox` 的檔案由 Backend 監看偵測；組圖未到齊時等待（2026-12-25）
+- 組圖依同一日期、擁有者、`visibility` 與 `group.slug` 合併為一篇貼文；每一個 `order` 到齊才歸檔，未到齊留在 `/Inbox`（2026-12-25）
+- 閱讀器 UI 必須具備良好響應式版面：手機為主要畫面，平板直向與桌面也必須正確顯示（2026-12-25）
 
 ### 已選定方向，但仍需技術驗證
 - Angular PWA 在 GitHub Pages 上的部署與深層連結
