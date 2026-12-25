@@ -363,8 +363,26 @@ class OneDriveAdapter:
         return DriveItem.from_graph(response.json())
 
     async def list_children(self, path: str = "/") -> list[DriveItem]:
-        response = await self._request("GET", f"/me/drive/root:{_graph_path(path)}:/children")
-        return [DriveItem.from_graph(item) for item in response.json().get("value", [])]
+        items: list[DriveItem] = []
+        url: str | None = f"/me/drive/root:{_graph_path(path)}:/children"
+        while url:
+            response = await self._request("GET", url)
+            data = response.json()
+            items.extend(DriveItem.from_graph(item) for item in data.get("value", []))
+            url = data.get("@odata.nextLink")
+        return items
+
+    async def ensure_folder_path(self, path: str) -> DriveItem:
+        """Create every missing folder along ``path`` and return the leaf folder."""
+        parts = [part for part in path.strip("/").split("/") if part]
+        current = ""
+        item: DriveItem | None = None
+        for part in parts:
+            current = f"{current}/{part}"
+            item = await self.ensure_folder(current)
+        if item is None:
+            raise OneDriveError(400, "folder path is empty")
+        return item
 
     async def ensure_folder(self, path: str) -> DriveItem:
         """Create ``path`` (single level) if missing; return the folder item."""
@@ -445,14 +463,17 @@ class OneDriveAdapter:
     async def delete_item(self, path: str) -> None:
         await self._request("DELETE", f"/me/drive/root:{_graph_path(path)}:")
 
-    async def download_text(self, path: str) -> str:
+    async def download_bytes(self, path: str) -> bytes:
         # Graph answers content downloads with a 302 redirect to a
         # pre-authenticated download URL, so redirects must be followed
         # (httpx strips the Authorization header on cross-host redirects).
         response = await self._request(
             "GET", f"/me/drive/root:{_graph_path(path)}:/content", follow_redirects=True
         )
-        return response.text
+        return response.content
+
+    async def download_text(self, path: str) -> str:
+        return (await self.download_bytes(path)).decode("utf-8")
 
     async def delta(self, path: str = "/") -> dict:
         """Return one page of the delta feed plus continuation links."""

@@ -1,0 +1,411 @@
+"""Archive job tests against an in-memory Microsoft Graph stand-in."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+from urllib.parse import unquote
+
+import httpx
+from PIL import Image
+
+from ng_den.archive import ArchiveJob
+from ng_den.onedrive import MicrosoftAuthService, OneDriveAdapter
+
+OWNER = "usr_01MANTVSDQXPPA9RDRCXF4GY8A"
+ROOT = "/ng-den"
+
+
+class FakeArchiveGraph:
+    """Path-addressed Graph fake that stores folders and file bytes."""
+
+    def __init__(self) -> None:
+        self.seen: list[httpx.Request] = []
+        self.files: dict[str, bytes] = {}
+        self.folders: set[str] = set()
+        self.fail_paths: set[str] = set()
+        self._ids: dict[str, str] = {}
+        self._seq = 0
+        for folder in (
+            ROOT,
+            f"{ROOT}/Inbox",
+            f"{ROOT}/Content",
+            f"{ROOT}/Catalog",
+            f"{ROOT}/System",
+            f"{ROOT}/UserData",
+        ):
+            self.folders.add(folder)
+
+    def put(self, path: str, data: bytes | str) -> None:
+        path = _norm(path)
+        self._ensure_parents(path)
+        self.files[path] = data.encode("utf-8") if isinstance(data, str) else data
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(request)
+        url = unquote(str(request.url))
+        method = request.method
+
+        if request.url.host == "login.microsoftonline.com":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "fake-access-token",
+                    "refresh_token": "fake-refresh-token",
+                    "expires_in": 3600,
+                },
+            )
+        if url.endswith("/v1.0/me/drive"):
+            return httpx.Response(200, json={"id": "drive-1", "name": "OneDrive", "quota": {}})
+
+        path = _path_from_url(url)
+        if path is None:
+            return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+
+        if path in self.fail_paths and method in {"PUT", "POST"}:
+            return httpx.Response(500, json={"error": {"code": "generalException"}})
+
+        if url.rstrip("/").endswith(":/children") or ":/children" in url:
+            if method == "POST":
+                name = json.loads(request.content.decode("utf-8"))["name"]
+                child = _norm(f"{path}/{name}")
+                if child in self.folders or child in self.files:
+                    return httpx.Response(409, json={"error": {"code": "nameAlreadyExists"}})
+                if path not in self.folders and path != "/":
+                    return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+                self.folders.add(child)
+                return httpx.Response(201, json=self._item(child, folder=True))
+            if path not in self.folders:
+                return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+            return httpx.Response(200, json={"value": self._children(path)})
+
+        if ":/content" in url:
+            if method == "PUT":
+                if "conflictBehavior=fail" in url and path in self.files:
+                    return httpx.Response(409, json={"error": {"code": "nameAlreadyExists"}})
+                parent = path.rsplit("/", 1)[0] or "/"
+                if parent not in self.folders:
+                    return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+                self.files[path] = request.content
+                return httpx.Response(200, json=self._item(path, folder=False))
+            if path not in self.files:
+                return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+            return httpx.Response(200, content=self.files[path])
+
+        if method == "DELETE":
+            if path in self.files:
+                del self.files[path]
+                return httpx.Response(204)
+            if path in self.folders:
+                self.folders.remove(path)
+                return httpx.Response(204)
+            return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+
+        if path in self.files:
+            return httpx.Response(200, json=self._item(path, folder=False))
+        if path in self.folders:
+            return httpx.Response(200, json=self._item(path, folder=True))
+        return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+
+    def _children(self, folder: str) -> list[dict]:
+        prefix = folder.rstrip("/") + "/"
+        names: dict[str, bool] = {}
+        for path in self.folders:
+            if path.startswith(prefix) and "/" not in path[len(prefix) :]:
+                names[path[len(prefix) :]] = True
+        for path in self.files:
+            if path.startswith(prefix) and "/" not in path[len(prefix) :]:
+                names[path[len(prefix) :]] = False
+        items = []
+        for name, is_folder in sorted(names.items()):
+            items.append(self._item(f"{folder}/{name}", folder=is_folder))
+        return items
+
+    def _item(self, path: str, *, folder: bool) -> dict:
+        item_id = self._ids.setdefault(path, self._next_id())
+        payload = {
+            "id": item_id,
+            "name": path.rsplit("/", 1)[-1],
+            "eTag": f'"etag-{item_id}"',
+            "size": 0 if folder else len(self.files.get(path, b"")),
+        }
+        if folder:
+            payload["folder"] = {}
+        return payload
+
+    def _next_id(self) -> str:
+        self._seq += 1
+        return f"item-{self._seq}"
+
+    def _ensure_parents(self, path: str) -> None:
+        parts = [part for part in path.strip("/").split("/") if part]
+        current = ""
+        for part in parts[:-1]:
+            current = f"{current}/{part}"
+            self.folders.add(current)
+
+
+def _norm(path: str) -> str:
+    if not path.startswith("/"):
+        path = "/" + path
+    return path.rstrip("/") or "/"
+
+
+def _path_from_url(url: str) -> str | None:
+    marker = "/me/drive/root:"
+    if marker not in url:
+        return None
+    rest = url.split(marker, 1)[1]
+    rest = rest.split(":/", 1)[0].rstrip(":")
+    return _norm(rest)
+
+
+def _png(width: int = 64, height: int = 48, color: tuple[int, int, int] = (180, 90, 40)) -> bytes:
+    image = Image.new("RGB", (width, height), color)
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _sidecar(**fields) -> str:
+    payload = {
+        "schemaVersion": 1,
+        "title": "Evening gate",
+        "tags": ["life"],
+        "source": "meta-muse",
+        "visibility": "private",
+        "ownerMemberId": OWNER,
+        "createdAt": "2026-12-14T08:00:00+08:00",
+    }
+    payload.update(fields)
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def _adapter(settings, token_store, graph: FakeArchiveGraph) -> OneDriveAdapter:
+    token_store.save_refresh_token("seed-refresh-token")
+    client = httpx.AsyncClient(
+        base_url="https://graph.microsoft.com/v1.0",
+        transport=httpx.MockTransport(graph.handler),
+        timeout=10.0,
+    )
+    auth = MicrosoftAuthService(settings, token_store, client)
+    return OneDriveAdapter(auth, client)
+
+
+def _job(settings, token_store, graph: FakeArchiveGraph) -> ArchiveJob:
+    return ArchiveJob(_adapter(settings, token_store, graph), ROOT)
+
+
+async def test_private_article_archives_and_cleans_inbox(settings, token_store):
+    graph = FakeArchiveGraph()
+    body = "# Kubernetes notes\n\nA short private article.\n"
+    name = "muse--owner--private--ax-agent-workloads"
+    graph.folders.add(f"{ROOT}/Inbox/2026-12-14")
+    graph.put(f"{ROOT}/Inbox/2026-12-14/{name}.md", body)
+    graph.put(
+        f"{ROOT}/Inbox/2026-12-14/{name}.meta.json",
+        _sidecar(title="AX workloads", summary="Notes on agent workloads."),
+    )
+
+    result = await _job(settings, token_store, graph).run()
+
+    assert result.errors == []
+    assert len(result.archived) == 1
+    content_id = result.archived[0]["contentId"]
+    assert content_id.startswith("art_")
+    article_path = f"{ROOT}/Content/Private/{OWNER}/Articles/2026/12/{content_id}.md"
+    meta_path = f"{ROOT}/Content/Private/{OWNER}/Articles/2026/12/{content_id}.meta.json"
+    assert graph.files[article_path] == body.encode("utf-8")
+    meta = json.loads(graph.files[meta_path])
+    assert meta["id"] == content_id
+    assert meta["revision"] == 1
+    assert meta["visibility"] == "private"
+    catalog = json.loads(graph.files[f"{ROOT}/Catalog/private/{OWNER}/articles-2026.json"])
+    assert catalog["items"][0]["id"] == content_id
+    assert catalog["items"][0]["summary"] == "Notes on agent workloads."
+    manifest = json.loads(graph.files[f"{ROOT}/Catalog/private/{OWNER}/manifest.json"])
+    assert manifest["catalogVersion"] == 1
+    assert f"{ROOT}/Inbox/2026-12-14/{name}.md" not in graph.files
+    assert f"{ROOT}/Inbox/2026-12-14/{name}.meta.json" not in graph.files
+    state = json.loads(graph.files[f"{ROOT}/System/ingestion-state.json"])
+    assert any(item["contentId"] == content_id for item in state["items"].values())
+
+
+async def test_family_image_writes_variants_and_family_catalog(settings, token_store):
+    graph = FakeArchiveGraph()
+    image = _png(800, 600)
+    name = "muse--owner--family--garden-watch-light"
+    graph.folders.add(f"{ROOT}/Inbox/2026-12-11")
+    graph.put(f"{ROOT}/Inbox/2026-12-11/{name}.png", image)
+    graph.put(
+        f"{ROOT}/Inbox/2026-12-11/{name}.meta.json",
+        _sidecar(
+            title="Garden light",
+            caption="A lantern sits beside the garden path.",
+            alt="A lantern beside a garden path",
+            description="## Scene\n\nA lantern is beside the garden path.",
+            visibility="family",
+            tags=["family", "garden"],
+        ),
+    )
+
+    result = await _job(settings, token_store, graph).run()
+
+    assert result.errors == []
+    content_id = result.archived[0]["contentId"]
+    assert content_id.startswith("img_")
+    folder = f"{ROOT}/Content/Family/Images/2026/12/{content_id}"
+    assert graph.files[f"{folder}/original.png"] == image
+    assert f"{folder}/display.webp" in graph.files
+    assert f"{folder}/thumb.webp" in graph.files
+    with Image.open(io.BytesIO(graph.files[f"{folder}/display.webp"])) as display:
+        assert max(display.size) <= 1600
+        assert display.format == "WEBP"
+    with Image.open(io.BytesIO(graph.files[f"{folder}/thumb.webp"])) as thumb:
+        assert max(thumb.size) <= 480
+    catalog = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])
+    item = catalog["items"][0]
+    assert item["id"] == content_id
+    assert item["visibility"] == "family"
+    assert item["width"] == 800
+    assert item["height"] == 600
+    assert item["dominantColor"].startswith("#")
+    assert isinstance(item["blurhash"], str) and len(item["blurhash"]) > 6
+    assert f"{ROOT}/Content/Private/{OWNER}" not in graph.folders
+    assert f"{ROOT}/Inbox/2026-12-11/{name}.png" not in graph.files
+
+
+async def test_invalid_sidecar_stays_in_inbox(settings, token_store):
+    graph = FakeArchiveGraph()
+    name = "muse--owner--private--broken-article"
+    graph.folders.add(f"{ROOT}/Inbox/2026-12-15")
+    graph.put(f"{ROOT}/Inbox/2026-12-15/{name}.md", "# Still here\n")
+    graph.put(
+        f"{ROOT}/Inbox/2026-12-15/{name}.meta.json",
+        _sidecar(title="Broken", tags=[]),
+    )
+
+    result = await _job(settings, token_store, graph).run()
+
+    assert result.archived == []
+    assert result.errors
+    assert f"{ROOT}/Inbox/2026-12-15/{name}.md" in graph.files
+    state = json.loads(graph.files[f"{ROOT}/System/ingestion-state.json"])
+    assert state["errors"]
+    assert not any(path.startswith(f"{ROOT}/Content/Private/") for path in graph.files)
+
+
+async def test_existing_article_body_reuses_content_id(settings, token_store):
+    graph = FakeArchiveGraph()
+    body = "# Already archived\n\nSame bytes as the earlier copy.\n"
+    existing_id = "art_01MAPBFWKTPJTR02RT8WGFF52F"
+    content_folder = f"{ROOT}/Content/Private/{OWNER}/Articles/2026/12"
+    for folder in (
+        f"{ROOT}/Content/Private",
+        f"{ROOT}/Content/Private/{OWNER}",
+        f"{ROOT}/Content/Private/{OWNER}/Articles",
+        f"{ROOT}/Content/Private/{OWNER}/Articles/2026",
+        content_folder,
+        f"{ROOT}/Catalog/private",
+        f"{ROOT}/Catalog/private/{OWNER}",
+        f"{ROOT}/Inbox/2026-12-12",
+    ):
+        graph.folders.add(folder)
+    graph.put(f"{content_folder}/{existing_id}.md", body)
+    graph.put(
+        f"{content_folder}/{existing_id}.meta.json",
+        _sidecar(id=existing_id, revision=1, title="Already archived"),
+    )
+    graph.put(
+        f"{ROOT}/Catalog/private/{OWNER}/articles-2026.json",
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "revision": 1,
+                "items": [
+                    {
+                        "id": existing_id,
+                        "type": "article",
+                        "title": "Already archived",
+                        "createdAt": "2026-12-12T08:00:00+08:00",
+                        "visibility": "private",
+                        "ownerMemberId": OWNER,
+                    }
+                ],
+            }
+        ),
+    )
+    name = "muse--owner--private--unhobbling-agent-harnesses"
+    graph.put(f"{ROOT}/Inbox/2026-12-12/{name}.md", body)
+    graph.put(
+        f"{ROOT}/Inbox/2026-12-12/{name}.meta.json",
+        _sidecar(title="Already archived", createdAt="2026-12-12T08:00:00+08:00"),
+    )
+
+    result = await _job(settings, token_store, graph).run()
+
+    assert result.errors == []
+    assert result.reused[0]["contentId"] == existing_id
+    article_files = [
+        path
+        for path in graph.files
+        if path.startswith(content_folder) and path.endswith(".md")
+    ]
+    assert article_files == [f"{content_folder}/{existing_id}.md"]
+    catalog = json.loads(graph.files[f"{ROOT}/Catalog/private/{OWNER}/articles-2026.json"])
+    assert [item["id"] for item in catalog["items"]] == [existing_id]
+    assert f"{ROOT}/Inbox/2026-12-12/{name}.md" not in graph.files
+
+
+async def test_catalog_failure_leaves_inbox_copy(settings, token_store):
+    graph = FakeArchiveGraph()
+    body = "# Catalog will fail\n"
+    name = "muse--owner--private--catalog-failure"
+    graph.folders.add(f"{ROOT}/Inbox/2026-12-16")
+    graph.put(f"{ROOT}/Inbox/2026-12-16/{name}.md", body)
+    graph.put(
+        f"{ROOT}/Inbox/2026-12-16/{name}.meta.json",
+        _sidecar(title="Catalog failure"),
+    )
+    graph.fail_paths.add(f"{ROOT}/Catalog/private/{OWNER}/articles-2026.json")
+
+    result = await _job(settings, token_store, graph).run()
+
+    assert result.archived == []
+    assert result.errors
+    assert f"{ROOT}/Inbox/2026-12-16/{name}.md" in graph.files
+    assert f"{ROOT}/Inbox/2026-12-16/{name}.meta.json" in graph.files
+
+
+async def test_rerun_does_not_create_a_second_article(settings, token_store):
+    graph = FakeArchiveGraph()
+    name = "muse--owner--private--repeat-archive"
+    graph.folders.add(f"{ROOT}/Inbox/2026-12-17")
+    graph.put(f"{ROOT}/Inbox/2026-12-17/{name}.md", "# Once\n")
+    graph.put(
+        f"{ROOT}/Inbox/2026-12-17/{name}.meta.json",
+        _sidecar(title="Repeat"),
+    )
+    first = await _job(settings, token_store, graph).run()
+    content_id = first.archived[0]["contentId"]
+
+    # Put the Inbox pair back, as if cleanup had not happened, then archive again.
+    graph.put(f"{ROOT}/Inbox/2026-12-17/{name}.md", "# Once\n")
+    graph.put(
+        f"{ROOT}/Inbox/2026-12-17/{name}.meta.json",
+        _sidecar(title="Repeat"),
+    )
+    second = await _job(settings, token_store, graph).run()
+
+    assert second.errors == []
+    assert second.reused[0]["contentId"] == content_id
+    articles = [
+        path
+        for path in graph.files
+        if path.startswith(f"{ROOT}/Content/Private/{OWNER}/Articles/") and path.endswith(".md")
+    ]
+    assert len(articles) == 1
+    digest = hashlib.sha256(b"# Once\n").hexdigest()
+    state = json.loads(graph.files[f"{ROOT}/System/ingestion-state.json"])
+    assert any(key.endswith(digest) for key in state["items"])
