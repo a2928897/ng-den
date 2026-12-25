@@ -1,0 +1,33 @@
+---
+description: Reader UI adaptive layout using Material 3 window-width breakpoints, phone-first navigation, and 48px touch targets.
+globs: "**/*.{ts,html,scss,css}"
+alwaysApply: false
+---
+
+# Reader UI Layout
+
+Product requirements live in `App開發構想.md` sections 8.4, 8.7, and 8.10. Follow Material 3 adaptive layout. Treat CSS pixels as Material dp.
+
+## Screens and window width
+
+- Phone is the primary screen. Reading, likes, and comments must work fully there.
+- Tablet portrait and desktop must also display correctly.
+- Choose layout from the current window width. Do not branch on device name, user agent, or orientation alone.
+- Compact: under 600. Phone portrait. Always one pane.
+- Medium: 600–839. Tablet portrait. Usually one pane. Use two panes only when the content is light.
+- Expanded and up: 840 and above. Two panes are appropriate, including the image detail page (image beside notes and comments).
+- Update layout when the window rotates, splits, or resizes. Keep reading position and the selected item across those changes.
+- On a wide one-pane page, cap and center the content. Do not stretch a phone column across the desktop.
+
+## Navigation
+
+- Compact phone: bottom navigation with labeled destinations. Each item needs an icon and a visible short label.
+- Tablet and desktop: a side navigation rail on the leading edge.
+- Show one primary navigation pattern at a time. Do not show the bottom bar and the side rail together.
+- Do not keep a bottom navigation bar on desktop.
+
+## Breakpoints and touch
+
+- Use Material 3 widths: 600 and 840. Do not use Angular CDK breakpoint names such as `XSmall`, `Small`, `Handset`, or `Tablet`. CDK `Small` is 600–959 and does not match Material 3 medium (600–839) or expanded (from 840).
+- `BreakpointObserver` or CSS media queries are fine when the queries use those Material 3 widths.
+- Touch targets are at least 48×48. The visible icon may be smaller; the tappable area still needs 48.
