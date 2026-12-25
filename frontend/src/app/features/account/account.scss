@@ -1,0 +1,30 @@
+section {
+  display: grid;
+  gap: 12px;
+  max-width: 28rem;
+}
+
+h1,
+p {
+  margin: 0;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+
+button {
+  min-height: 48px;
+  justify-self: start;
+}

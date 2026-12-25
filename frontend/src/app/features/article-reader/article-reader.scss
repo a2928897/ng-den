@@ -1,0 +1,20 @@
+article {
+  display: grid;
+  gap: 16px;
+  max-width: 42rem;
+}
+
+h1,
+p {
+  margin: 0;
+}
+
+a {
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.summary {
+  color: var(--mat-sys-on-surface-variant);
+}

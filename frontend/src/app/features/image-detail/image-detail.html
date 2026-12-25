@@ -1,0 +1,43 @@
+<section>
+  <p><a routerLink="/gallery">返回圖片列表</a></p>
+  <app-page-status [loading]="loading()" [error]="error()" (retry)="reload()" />
+  @if (!loading() && image(); as current) {
+    <div class="detail" [class.two-pane]="layout.twoPane()">
+      <div class="media">
+        <app-protected-image
+          [contentId]="current.catalog.id"
+          variant="display"
+          [order]="order()"
+          [alt]="alt()"
+          [width]="current.catalog.width"
+          [height]="current.catalog.height"
+          [dominantColor]="current.catalog.dominantColor || '#c8c2b8'"
+        />
+        @if (imageCount() > 1) {
+          <div class="pager">
+            <button type="button" (click)="previous()" [disabled]="order() === 1">上一張</button>
+            <p>{{ order() }} / {{ imageCount() }}</p>
+            <button type="button" (click)="next()" [disabled]="order() === imageCount()">下一張</button>
+          </div>
+        }
+      </div>
+      <div class="notes">
+        <h1>{{ current.catalog.title }}</h1>
+        @if (caption()) {
+          <p>{{ caption() }}</p>
+        }
+        @if (description()) {
+          <app-markdown-view [markdown]="description()" />
+        }
+        @if (current.catalog.tags.length) {
+          <ul class="tags">
+            @for (tag of current.catalog.tags; track tag) {
+              <li>{{ tag }}</li>
+            }
+          </ul>
+        }
+        <app-interaction-panel targetType="image" [targetId]="current.catalog.id" />
+      </div>
+    </div>
+  }
+</section>

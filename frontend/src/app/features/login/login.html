@@ -1,0 +1,26 @@
+<main class="auth-page">
+  <h1>登入 ng-den</h1>
+  <p>使用擁有者開通的家庭帳號。</p>
+  <form (submit)="onSubmit($event)">
+    <label>
+      帳號
+      <input autocomplete="username" [formField]="loginForm.username" />
+    </label>
+    @if (loginForm.username().touched() && loginForm.username().errors().length) {
+      <p class="field-error">{{ loginForm.username().errors()[0].message }}</p>
+    }
+    <label>
+      密碼
+      <input type="password" autocomplete="current-password" [formField]="loginForm.password" />
+    </label>
+    @if (loginForm.password().touched() && loginForm.password().errors().length) {
+      <p class="field-error">{{ loginForm.password().errors()[0].message }}</p>
+    }
+    @if (error()) {
+      <p class="field-error" role="alert">{{ error() }}</p>
+    }
+    <button mat-flat-button type="submit" [disabled]="loginForm().invalid() || submitting()">
+      {{ submitting() ? '登入中…' : '登入' }}
+    </button>
+  </form>
+</main>

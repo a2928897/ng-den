@@ -1,0 +1,11 @@
+<div
+  class="frame"
+  [style.background]="dominantColor()"
+  [style.aspect-ratio]="aspectRatio()"
+>
+  @if (src(); as url) {
+    <img [src]="url" [alt]="alt()" [attr.width]="width()" [attr.height]="height()" />
+  } @else if (failed()) {
+    <p class="fallback">圖片無法載入</p>
+  }
+</div>

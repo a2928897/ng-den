@@ -1,0 +1,85 @@
+<section class="panel" aria-labelledby="interaction-heading">
+  <h2 id="interaction-heading">互動</h2>
+  <app-page-status
+    [loading]="loading()"
+    [error]="error()"
+    (retry)="reload()"
+  />
+  @if (!loading() && !error() && file(); as current) {
+    <div class="like-row">
+      <button
+        mat-stroked-button
+        type="button"
+        class="like"
+        [attr.aria-pressed]="likedByMe()"
+        [disabled]="!auth.canWrite() || busy()"
+        (click)="toggleLike()"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">favorite</span>
+        {{ likedByMe() ? '已讚' : '讚' }} {{ likeCount() }}
+      </button>
+    </div>
+
+    <h3>留言 ({{ visibleCommentCount() }})</h3>
+    @if (roots().length === 0) {
+      <p>還沒有留言。</p>
+    }
+    <ol class="comments">
+      @for (comment of roots(); track comment.id) {
+        <li>
+          <article class="comment">
+            <span class="avatar" [style.background]="authorColor(comment.authorId)" aria-hidden="true">
+              {{ authorName(comment.authorId).slice(0, 1) }}
+            </span>
+            <div>
+              <p class="meta">
+                {{ authorName(comment.authorId) }}
+                · {{ formatWhen(comment.createdAt) }}
+              </p>
+              <p>{{ comment.deletedAt ? '此留言已刪除' : comment.body }}</p>
+              @if (auth.canWrite() && !comment.deletedAt) {
+                <button mat-button type="button" (click)="startReply(comment.id)">回覆</button>
+              }
+            </div>
+          </article>
+          @if (repliesOf(comment.id).length) {
+            <ol class="replies">
+              @for (reply of repliesOf(comment.id); track reply.id) {
+                <li>
+                  <article class="comment">
+                    <span class="avatar" [style.background]="authorColor(reply.authorId)" aria-hidden="true">
+                      {{ authorName(reply.authorId).slice(0, 1) }}
+                    </span>
+                    <div>
+                      <p class="meta">
+                        {{ authorName(reply.authorId) }}
+                        · {{ formatWhen(reply.createdAt) }}
+                      </p>
+                      <p>{{ reply.deletedAt ? '此留言已刪除' : reply.body }}</p>
+                    </div>
+                  </article>
+                </li>
+              }
+            </ol>
+          }
+        </li>
+      }
+    </ol>
+
+    @if (auth.canWrite()) {
+      <form class="composer" (submit)="onSubmit($event)">
+        @if (replyTo()) {
+          <p>正在回覆一則留言。<button mat-button type="button" (click)="cancelReply()">取消</button></p>
+        }
+        <label>
+          寫下你的想法
+          <textarea rows="3" [formField]="commentForm.body"></textarea>
+        </label>
+        @if (commentForm.body().touched() && commentForm.body().errors().length) {
+          <p class="field-error">{{ commentForm.body().errors()[0].message }}</p>
+        }
+        <button mat-flat-button type="submit" [disabled]="commentForm().invalid() || busy()">送出</button>
+      </form>
+    }
+  }
+</section>

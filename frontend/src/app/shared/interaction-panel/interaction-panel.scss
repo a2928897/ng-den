@@ -1,0 +1,79 @@
+.panel {
+  display: grid;
+  gap: 12px;
+}
+
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+.like-row button,
+.composer button,
+.comment button {
+  min-height: 48px;
+}
+
+.like {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.comments,
+.replies {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.replies {
+  margin: 8px 0 0 24px;
+}
+
+.comment {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  gap: 12px;
+}
+
+.avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+
+.meta {
+  color: var(--mat-sys-on-surface-variant);
+  font: var(--mat-sys-body-small);
+}
+
+.composer {
+  display: grid;
+  gap: 8px;
+}
+
+.composer label {
+  display: grid;
+  gap: 8px;
+}
+
+textarea {
+  min-height: 96px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--mat-sys-outline);
+  background: var(--mat-sys-surface);
+  color: inherit;
+  font: inherit;
+}
+
+.field-error {
+  color: var(--mat-sys-error);
+}

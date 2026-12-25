@@ -1,0 +1,59 @@
+<section>
+  <h1>最近內容</h1>
+  <app-page-status
+    [loading]="catalog.loading()"
+    [error]="catalog.error()"
+    [empty]="catalog.isEmpty()"
+    (retry)="catalog.load()"
+  />
+
+  @if (!catalog.loading() && !catalog.error() && !catalog.isEmpty()) {
+    <div class="section-head">
+      <h2>文章</h2>
+      <a routerLink="/articles">全部文章</a>
+    </div>
+    @if (recentArticles().length === 0) {
+      <p>目前沒有文章。</p>
+    } @else {
+      <ul class="article-list">
+        @for (article of recentArticles(); track article.id) {
+          <li>
+            <a [routerLink]="['/articles', article.id]">
+              <strong>{{ article.title }}</strong>
+              <span>{{ formatDay(article.createdAt) }}</span>
+              @if (article.summary) {
+                <span>{{ article.summary }}</span>
+              }
+            </a>
+          </li>
+        }
+      </ul>
+    }
+
+    <div class="section-head">
+      <h2>圖片</h2>
+      <a routerLink="/gallery">全部圖片</a>
+    </div>
+    @if (recentImages().length === 0) {
+      <p>目前沒有圖片。</p>
+    } @else {
+      <ul class="image-grid">
+        @for (image of recentImages(); track image.id) {
+          <li>
+            <a [routerLink]="['/gallery', image.id]">
+              <app-protected-image
+                [contentId]="image.id"
+                variant="thumb"
+                [alt]="image.alt || image.title"
+                [width]="image.width"
+                [height]="image.height"
+                [dominantColor]="image.dominantColor || '#c8c2b8'"
+              />
+              <span>{{ image.title }}</span>
+            </a>
+          </li>
+        }
+      </ul>
+    }
+  }
+</section>
