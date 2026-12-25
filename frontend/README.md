@@ -9,8 +9,9 @@ API 位址來自環境檔，不要把真實服務網址寫進倉庫。
 - 正式建置：`src/environments/environment.ts` 使用佔位值 `https://api.example.com`
 - 本機開發：`src/environments/environment.development.ts` 使用空字串，請求走同源 `/api`
 - 本機代理：`src/proxy.conf.json` 轉到 `http://127.0.0.1:8000`
+- GitHub Pages 建置：Actions 讀取倉庫變數 `NG_DEN_API_BASE_URL`，在建置時寫入正式 API 位址
 
-建置正式版前，在本機把佔位 API 位址換成實際後端位址。這個實值不要提交。
+建置正式版前，在本機或 GitHub Actions 變數設定實際後端位址。這個實值不要提交。擁有者必須在倉庫 Settings → Secrets and variables → Actions 建立變數 `NG_DEN_API_BASE_URL`。未設定時，Pages 仍會部署靜態畫面，但登入與內容請求會打到佔位位址。
 
 ## 本機執行
 
@@ -31,3 +32,5 @@ cd frontend
 npm test -- --watch=false
 npm run build
 ```
+
+GitHub Pages 建置使用 `--base-href /ng-den/`，發布網址為 `https://a2928897.github.io/ng-den/`。
