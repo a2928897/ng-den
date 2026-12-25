@@ -1,4 +1,4 @@
-# AI-E-Book 內容資料規範（Content Schema）V1.1
+# ng-den 內容資料規範（Content Schema）V1.1
 
 > 狀態：**已定版**（2026-12-25）
 > 上位文件：《App開發構想.md》V2.3。本文定義 OneDrive 中文章、圖片、說明、Catalog 與系統狀態的確切結構，是後端歸檔程式與 AI Agent 投遞內容時的共同依據。
@@ -41,7 +41,7 @@
 AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分來源）：
 
 ```text
-/AI-E-Book/Inbox/
+/ng-den/Inbox/
 ├── 2026-12-24/
 │   ├── muse--owner--family--github-copilot-agents.md
 │   ├── muse--owner--family--github-copilot-agents.meta.json
@@ -293,7 +293,7 @@ Catalog 只保存列表畫面需要的資訊與位置，不保存本體與完整
   "items": {
     "meta-muse|muse--member--private--sunset-temple.png|9f2c…": {
       "contentId": "img_01JFX7A9C2D4E6F8G0H2J4K6M8",
-      "inboxPath": "/AI-E-Book/Inbox/2026-12-24/muse--member--private--sunset-temple.png",
+      "inboxPath": "/ng-den/Inbox/2026-12-24/muse--member--private--sunset-temple.png",
       "archivedAt": "2026-12-25T12:00:00+08:00"
     }
   },
@@ -322,10 +322,10 @@ Catalog 只保存列表畫面需要的資訊與位置，不保存本體與完整
 
 ```text
 請將我 OneDrive 中現有的 Markdown 文章、圖片與對應文字說明，依以下規範
-整理到 /AI-E-Book/Inbox/，這是 AI-E-Book 平台的投遞區，後端會再驗證歸檔。
+整理到 /ng-den/Inbox/，這是 ng-den 平台的投遞區，後端會再驗證歸檔。
 
 【存放位置】
-- 只寫入 /AI-E-Book/Inbox/{yyyy-mm-dd}/，日期資料夾依內容日期（文章的
+- 只寫入 /ng-den/Inbox/{yyyy-mm-dd}/，日期資料夾依內容日期（文章的
   撰寫/發布日期、圖片的拍攝或產生日期；無法判斷時用檔案日期）
 - 不要寫入 /Content、/Catalog、/UserData（那些由後端產生）
 - 把檔案複製到 Inbox 即可，不要刪除或移動你找到的原始檔案來源位置，
@@ -358,7 +358,7 @@ generation{model, prompt}(有就填)
 - 若圖片原本有說明文字（圖說、檔名敘述、相鄰文字等），請據此整理，
   不要憑空杜撰畫面內容
 
-【完成後請在 /AI-E-Book/Inbox/muse-migration-report.md 寫一份報告，包含：】
+【完成後請在 /ng-den/Inbox/muse-migration-report.md 寫一份報告，包含：】
 1. 對照清單：原始檔案路徑 → Inbox 目標路徑（一行一筆）
 2. 需人工複查清單：缺說明、日期不明、來源不確定或無法配對的項目
 3. 總筆數統計：文章數、圖片數、失敗數與原因
