@@ -17,6 +17,7 @@ class FakeGraph:
 
     def __init__(self) -> None:
         self.seen: list[httpx.Request] = []
+        self.files: dict[str, dict] = {}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
@@ -78,14 +79,20 @@ class FakeGraph:
                 },
             )
 
-        if url.endswith(":/content"):
+        if ":/content" in url:
+            path_part = url.split("/me/drive/root:", 1)[1].split(":/content", 1)[0]
             if method == "PUT":
                 if request.headers.get("if-match") == '"stale"':
                     return httpx.Response(412, json={"error": {"code": "preconditionFailed"}})
+                if "conflictBehavior=fail" in url and path_part in self.files:
+                    return httpx.Response(409, json={"error": {"code": "nameAlreadyExists"}})
+                self.files[path_part] = {"content": request.content}
                 return httpx.Response(
-                    200,
-                    json={"id": "item-1", "name": "hello.txt", "eTag": '"etag-2"', "size": 9},
+                    201 if "conflictBehavior=fail" in url else 200,
+                    json={"id": "item-1", "name": path_part.rsplit("/", 1)[-1], "eTag": '"etag-2"', "size": len(request.content)},
                 )
+            if path_part in self.files:
+                return httpx.Response(200, content=self.files[path_part]["content"])
             return httpx.Response(200, text="hello poc")
 
         # Single item by path: /me/drive/root:{path}:

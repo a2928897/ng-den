@@ -18,7 +18,9 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
+from ai_ebook.agents import AgentRegistrySource, CachedAgentRegistry, OneDriveAgentRegistryStore
 from ai_ebook.config import Settings
+from ai_ebook.ingest_gateway import SlidingWindowRateLimiter, build_ingest_router
 from ai_ebook.onedrive import (
     GRAPH_BASE_URL,
     ConflictError,
@@ -72,6 +74,8 @@ def create_app(
     *,
     http_client: httpx.AsyncClient | None = None,
     token_store: TokenStore | None = None,
+    agent_registry_source: AgentRegistrySource | None = None,
+    rate_limiter: SlidingWindowRateLimiter | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     own_client = http_client is None
@@ -80,6 +84,8 @@ def create_app(
     store = token_store or build_token_store(settings)
     auth = MicrosoftAuthService(settings, store, client)
     adapter = OneDriveAdapter(auth, client)
+    registry_source = agent_registry_source or OneDriveAgentRegistryStore(adapter, settings.normalized_root)
+    cached_registry = CachedAgentRegistry(registry_source, ttl=settings.ingest_registry_ttl_sec)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -94,11 +100,24 @@ def create_app(
     app.state.auth = auth
     app.state.adapter = adapter
     app.state.token_store = store
+    app.state.agent_registry = cached_registry
 
     # -- health -----------------------------------------------------------
     @app.get("/health")
     async def health() -> dict:
-        return {"status": "ok", "service": "ai-e-book-backend", "phase": "0-poc"}
+        return {
+            "status": "ok",
+            "service": "ai-e-book-backend",
+            "mode": settings.app_mode,
+        }
+
+    # -- hardened Ingestion Gateway (always mounted) ----------------------
+    app.include_router(
+        build_ingest_router(adapter, cached_registry, settings, rate_limiter=rate_limiter)
+    )
+
+    if settings.app_mode == "ingest":
+        return app
 
     # -- owner OneDrive OAuth --------------------------------------------
     @app.get("/api/v1/auth/onedrive/login-url")

@@ -21,7 +21,7 @@ def test_health(settings, fake_graph, token_store):
     with _client(settings, fake_graph, token_store) as client:
         response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "ai-e-book-backend", "phase": "0-poc"}
+    assert response.json() == {"status": "ok", "service": "ai-e-book-backend", "mode": "full"}
 
 
 def test_login_url_points_at_microsoft_with_offline_access(settings, fake_graph, token_store):
