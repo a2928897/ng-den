@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     archive_after_ingest: bool = True
     archive_min_age_sec: float = 15.0
 
+    # Browser origins allowed to call the full-mode reader API (comma-separated).
+    # Empty means no cross-origin CORS headers. "*" is ignored; credentials are sent.
+    cors_allowed_origins: str = ""
+
     # Family member login. JWT_SECRET must be set locally or in Secret Manager.
     jwt_secret: str = ""
     jwt_access_ttl_sec: int = 900
@@ -71,6 +75,17 @@ class Settings(BaseSettings):
     @property
     def is_configured(self) -> bool:
         return bool(self.ms_client_id and self.ms_client_secret)
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        origins: list[str] = []
+        for part in self.cors_allowed_origins.split(","):
+            origin = part.strip().rstrip("/")
+            if not origin or origin == "*":
+                continue
+            if origin not in origins:
+                origins.append(origin)
+        return origins
 
     @property
     def normalized_root(self) -> str:
