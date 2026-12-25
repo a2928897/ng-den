@@ -21,8 +21,13 @@ from pydantic import BaseModel
 
 from ng_den.agents import AgentRegistrySource, CachedAgentRegistry, OneDriveAgentRegistryStore
 from ng_den.config import Settings
+from ng_den.family_api import IpRateLimiter, WriteRateLimiter, build_family_router
+from ng_den.family_auth import RefreshSessionStore
 from ng_den.inbox_sync import InboxSync, watch_inbox
 from ng_den.ingest_gateway import SlidingWindowRateLimiter, build_ingest_router
+from ng_den.interactions import InteractionService
+from ng_den.library import LibraryService
+from ng_den.members import MemberStore
 from ng_den.onedrive import (
     GRAPH_BASE_URL,
     ConflictError,
@@ -78,6 +83,8 @@ def create_app(
     token_store: TokenStore | None = None,
     agent_registry_source: AgentRegistrySource | None = None,
     rate_limiter: SlidingWindowRateLimiter | None = None,
+    login_ip_limiter: IpRateLimiter | None = None,
+    interaction_write_limiter: WriteRateLimiter | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     own_client = http_client is None
@@ -93,6 +100,17 @@ def create_app(
         settings.normalized_root,
         min_age_seconds=settings.archive_min_age_sec,
     )
+    member_store = MemberStore(
+        adapter, settings.normalized_root, cache_ttl=settings.member_cache_ttl_sec
+    )
+    library = LibraryService(adapter, settings.normalized_root)
+    interactions = InteractionService(
+        adapter,
+        library,
+        settings.normalized_root,
+        summary_cache_ttl=settings.interaction_summary_cache_ttl_sec,
+    )
+    refresh_sessions = RefreshSessionStore(adapter, settings.normalized_root)
 
     async def archive_after_ingest() -> None:
         if not settings.archive_after_ingest:
@@ -139,6 +157,9 @@ def create_app(
     app.state.token_store = store
     app.state.agent_registry = cached_registry
     app.state.inbox_sync = inbox_sync
+    app.state.members = member_store
+    app.state.library = library
+    app.state.interactions = interactions
 
     # -- health -----------------------------------------------------------
     @app.get("/health")
@@ -162,6 +183,18 @@ def create_app(
 
     if settings.app_mode == "ingest":
         return app
+
+    app.include_router(
+        build_family_router(
+            settings,
+            member_store,
+            library,
+            interactions,
+            refresh_sessions,
+            login_ip_limiter=login_ip_limiter,
+            write_limiter=interaction_write_limiter,
+        )
+    )
 
     # -- owner OneDrive OAuth --------------------------------------------
     @app.get("/api/v1/auth/onedrive/login-url")

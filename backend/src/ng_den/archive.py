@@ -737,8 +737,8 @@ class ArchiveJob:
         for row in rows:
             if not isinstance(row, dict):
                 continue
-            handle = row.get("handle") or row.get("memberHandle")
-            member_id = row.get("id") or row.get("memberId")
+            handle = row.get("username") or row.get("handle") or row.get("memberHandle")
+            member_id = row.get("userId") or row.get("id") or row.get("memberId")
             if isinstance(handle, str) and isinstance(member_id, str):
                 mapping[handle] = member_id
         self._members_by_handle = mapping
