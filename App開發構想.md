@@ -11,6 +11,7 @@
 > 5. 互動功能**開放多位家庭成員使用**：新增成員與角色權限模型（6.8）；家人使用**擁有者開通的帳號密碼**登入，不需要 Microsoft／Google 帳號，只有 Backend 以擁有者的 Microsoft 帳號存取 OneDrive（9.2）；個人資料（偏好、書籤、閱讀進度）改為每位成員各自一份
 > 6. 不做推播通知，App 以**定期輪詢**取得其他成員的新留言與按讚（6.7）
 > 7. **Inbox 定版（2026-12-25）**：取消依來源分資料夾，改為統一的日期收件資料夾，來源以檔名前綴（`muse--`／`grok--`）+ sidecar `source` 欄位 + Catalog `source` 欄位三重記錄以便追蹤；正式庫 `/Content` 不分來源。完整規範見 `docs/CONTENT_SCHEMA.md`
+> 8. **投遞路徑分流與高資安防線（2026-12-25）**：Meta Muse 無原生 OneDrive 連接器，不直接接入 Microsoft Graph，改經由 **Backend 受限投遞閘道（Ingestion Gateway）** 推送至 `/Inbox`；Grok Bot 維持原生 OneDrive 連線直寫 `/Inbox`。閘道採用獨立金鑰／簽章驗證、嚴格檔案與圖片解碼檢查、速率限制與稽核日誌（3.1.1）
 
 ## 核心定位
 
@@ -63,7 +64,7 @@ AI 的職責是**產生內容**，不是在閱讀時進行 RAG 問答（此界�
 | 架構層 | 技術 | 主要責任 | 狀態 |
 |---|---|---|---|
 | AI Content Generation | Meta Muse / Grok Bot | 每日產生文章、圖片與圖片說明 | 已決定 |
-| Content Ingestion | Meta Muse（Microsoft Graph）／Grok Bot（原生 OneDrive） | AI Agent 直接寫入 OneDrive | 已決定 |
+| Content Ingestion | Meta Muse（Backend 受限投遞閘道）／Grok Bot（原生 OneDrive） | 分流投遞至 OneDrive `/Inbox`，Muse 不接觸 Graph Token | 已決定 |
 | Backend Framework | Python FastAPI | API、內容索引、Catalog 與互動資料管理 | 已決定 |
 | Backend Hosting | Google Cloud Run | 無伺服器後端執行環境 | 已決定 |
 | Data Warehouse & Database | OneDrive Personal 1TB | 原始內容、JSON Catalog、UserData、系統狀態 | 已決定 |
@@ -106,10 +107,12 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 
 ### 3.1 AI 內容生產與歸檔
 
-**Meta Muse（Graph API）／Grok Bot（OneDrive）→ OneDrive**
+**Meta Muse（Backend 投遞閘道）／Grok Bot（原生 OneDrive）→ OneDrive `/Inbox`**
 
-1. Meta Muse 或 Grok Bot 每日產生 Markdown、圖片，以及對應的 sidecar Metadata（圖片必須附帶說明，格式見 6.3）
-2. Meta Muse 透過 Microsoft Graph、Grok Bot 透過原生 OneDrive 連線，將內容直接寫入 OneDrive `/Inbox`
+1. Meta Muse 或 Grok Bot 每日產生 Markdown、圖片，以及對應的 sidecar Metadata（圖片必須附帶說明，格式見 6.3 與 `docs/CONTENT_SCHEMA.md`）
+2. 依來源分流投遞至 OneDrive `/Inbox/{yyyy-mm-dd}/`：
+   - **Meta Muse**：經由 Backend 的**受限投遞閘道（Ingestion Gateway）**推送（驗證金鑰、檔名、檔案內容後由 Backend 寫入 `/Inbox`）；Muse 永遠不持有 Graph Token，也不直接連 OneDrive
+   - **Grok Bot**：透過原生 OneDrive 連線直接寫入 `/Inbox`（檔名前綴 `grok--`）
 3. Cloud Run 以 Microsoft Graph Delta API（或定期檢查 `/Inbox`）偵測新增與變更
 4. Backend 驗證檔案完整性與 sidecar 必填欄位，識別新增、修改、刪除的內容
 5. Backend 指派穩定 Content ID，將通過驗證的內容寫入或移至 OneDrive `/Content`，並產生縮圖、顯示尺寸圖、尺寸資訊與佔位色等衍生資料
@@ -117,7 +120,21 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 7. Backend 更新對應的 JSON Catalog
 8. 更新同步狀態，並在確認歸檔成功後清理已處理的 `/Inbox` 項目
 
-**AI Agent 的定位**：內容生產者與 OneDrive 直接寫入者。Meta Muse 使用 Microsoft Graph 存取 OneDrive；Grok Bot 使用原生 OneDrive 連線。
+**AI Agent 的定位**：內容生產者。Meta Muse 透過受限投遞閘道寫入 `/Inbox`；Grok Bot 透過原生 OneDrive 連線寫入 `/Inbox`。兩者皆不得寫入 `/Content`、`/Catalog`、`/UserData`、`/System`。
+
+#### 3.1.1 投遞閘道資安防線（高資安標準）
+
+雖然本平台為小範圍家庭使用，仍要求投遞閘道具備高資安防護，確保只接受認可的推送請求，阻擋惡意訊息與偽裝檔案：
+
+| 防線 | 做法 |
+|---|---|
+| **來源身分驗證** | 每個外部 Agent 核發獨立 API Key／HMAC 簽章金鑰，存放於 Google Secret Manager；與家庭成員 JWT 及 Microsoft Graph Token 完全隔離。採常數時間比對，支援隨時撤銷與輪替；未授權請求一律回 `401`/`403` |
+| **最小權限** | 閘道**只能寫入** `/AI-E-Book/Inbox/{yyyy-mm-dd}/`，不可讀取、修改或刪除 `/Content`、`/Catalog`、`/UserData`、`/System` |
+| **檔名與路徑防禦** | 拒絕任何路徑遍歷字元（`..`、`/`、`\`、null byte）；檔名必須符合嚴格白名單正規式（例如 `^muse--[a-z0-9]+(?:-[a-z0-9]+)*\.(md\|png\|jpg\|jpeg\|webp\|meta\.json)$`），且前綴必須與 sidecar 的 `source` 欄位一致 |
+| **檔案大小限制** | Markdown ≤ 2 MB、sidecar JSON ≤ 256 KB、圖片 ≤ 20 MB；超過立即拒絕（`413`） |
+| **檔案內容與圖片防禦** | 不只看副檔名：檢查 Magic Bytes 並以圖片函式庫（Pillow）實際解碼驗證，衍生圖重新編碼為 WebP；拒絕損毀檔、偽裝圖片、SVG（可能含腳本）或 Polyglot 檔案 |
+| **惡意訊息／XSS 防禦** | 文字與 JSON 強制 UTF-8 與 Schema 驗證；前端渲染 Markdown 與圖片說明前一律嚴格 sanitize |
+| **速率限制與稽核** | 單一 Agent 設定寫入頻率上限（例如每分鐘 60 次，超過回 `429`）；每次推送記錄時間、來源、IP、檔名、SHA-256 與核准／拒絕原因（絕不記錄金鑰） |
 
 **OneDrive 的定位**：同時是 **Data Warehouse** 與 **Database**。永久保存 Markdown、圖片、圖片說明、未來支援的內容，並以 JSON 保存 Catalog、UserData 與系統狀態。OneDrive 是唯一真相來源（Single Source of Truth）。
 
@@ -934,7 +951,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 1. 擁有者以 Microsoft 個人帳號授權（僅需在初次設定與 Token 失效時進行）
 2. Backend 取得 OneDrive 存取權
 3. 透過 Refresh Token 維持後續存取能力
-4. Meta Muse 以 Microsoft Graph 將內容寫入 OneDrive `/Inbox`
+4. Meta Muse 透過 Backend 受限投遞閘道將內容推送至 OneDrive `/Inbox`（不持有 Graph Token）
 5. Grok Bot 以原生 OneDrive 連線將內容寫入 OneDrive `/Inbox`
 6. Cloud Run 以 Delta API 偵測 OneDrive 變更，完成索引、縮圖與 Catalog 更新
 7. Backend 代表各成員讀取內容、寫入互動，一律使用擁有者的 Graph Token
@@ -992,7 +1009,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 | Microsoft Graph 讀寫 OneDrive | P0 |
 | Refresh Token 更新 | P0 |
 | Cloud Run 無人值守偵測 OneDrive 變更並更新 Catalog | P0 |
-| Meta Muse 經 Microsoft Graph 寫入 OneDrive | P0 |
+| Meta Muse 經 Backend 投遞閘道推送（金鑰驗證、檔案內容檢查） | P0 |
 | Grok Bot 經原生 OneDrive 連線寫入 | P0 |
 | Token 安全儲存 | P0 |
 | 受保護圖片的傳遞與快取方式（9.3 方案 A／B；Cloud Run 代理或轉址至 Graph 下載網址） | P0 |
@@ -1169,7 +1186,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 ### 已確認
 - 個人長期使用，重視架構與維護品質
 - AI 每日產生 Markdown 與圖片，每張圖片附帶說明
-- Meta Muse 透過 Microsoft Graph 直接寫入 OneDrive
+- Meta Muse 透過 Backend 受限投遞閘道推送至 `/Inbox`（不直接接入 Microsoft Graph，具備獨立金鑰驗證、檔案內容檢查與速率限制）
 - Grok Bot 透過原生 OneDrive 連線直接寫入
 - OneDrive Personal 1TB 同時是資料倉儲與資料庫
 - GitHub 用於應用程式原始碼、GitHub Pages 與 GitHub Actions CI
@@ -1196,7 +1213,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - OneDrive Delta Query
 - IndexedDB 離線快取與 Outbox 寫入佇列
 - 圖片傳遞方式（代理或轉址）與 Service Worker 快取
-- Meta Muse Graph 寫入與 Grok Bot 原生 OneDrive 寫入
+- Meta Muse 投遞閘道推送與 Grok Bot 原生 OneDrive 寫入
 
 ### 尚待詳細設計
 1. JSON Catalog 的正式 Schema（以 5.2、5.3 為起點）
@@ -1233,7 +1250,7 @@ AI-E-Book 可定位為：**OneDrive-Native, Catalog-Driven, Local-first Family K
 
 目前不需要大幅修改技術堆疊，也不需要增加更多服務。內容改由 AI Agent 直接寫入 OneDrive 後，資料路徑更短、責任更清楚。下一階段從 Solution Architecture 進入 Engineering Architecture，優先處理：
 
-1. **Microsoft Graph PoC**：確認個人 OneDrive 能可靠完成長期自動化存取，並驗證 Meta Muse Graph 寫入、Grok Bot 原生寫入、Backend Delta 同步，以及圖片傳遞與快取方式
+1. **Microsoft Graph PoC**：確認個人 OneDrive 能可靠完成長期自動化存取，並驗證 Meta Muse 投遞閘道推送、Grok Bot 原生寫入、Backend Delta 同步，以及圖片傳遞與快取方式
 2. **Content & Interaction Schema**：定義內容識別、圖片說明 sidecar、Catalog 分割與版本機制、互動檔與摘要格式，以及 OneDrive 直接寫入規範
 3. **Sync State Machine**：定義從 OneDrive `/Inbox` 偵測、內容歸檔、Catalog 更新到 Manifest 發布的狀態、重試與恢復流程
 4. **Frontend Foundation**：建立 Angular 22 專案骨架、`.cursor/mcp.json` 與 `AGENTS.md`、Local-first 資料層、主題系統與效能 budgets
