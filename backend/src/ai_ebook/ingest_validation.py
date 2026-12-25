@@ -19,7 +19,7 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 
 from PIL import Image, ImageOps
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SLUG_MAX = 60
@@ -73,12 +73,26 @@ class Generation(BaseModel):
     prompt: Annotated[Text, Field(max_length=8000)] | None = None
 
 
+def _normalize_tags(tags: list[str]) -> list[str]:
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for raw in tags:
+        t = raw.strip()
+        key = t.casefold()
+        if t and key not in seen:
+            seen.add(key)
+            cleaned.append(t)
+    if not cleaned:
+        raise ValueError("at least one non-blank tag is required")
+    return cleaned
+
+
 class _MetaBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schemaVersion: Literal[1] = 1
     title: Annotated[Line, Field(min_length=1, max_length=200)]
-    tags: Annotated[list[Tag], Field(min_length=1, max_length=20)]
+    tags: Annotated[list[Tag], Field(min_length=1, max_length=20), AfterValidator(_normalize_tags)]
     source: str | None = None
     createdAt: datetime | None = None
     generation: Generation | None = None
@@ -88,10 +102,33 @@ class ArticleMeta(_MetaBase):
     summary: Annotated[Line, Field(max_length=160)] | None = None
 
 
+class GroupInfo(BaseModel):
+    """Links multiple images into a single multi-image post (carousel/album)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slug: Annotated[str, Field(min_length=1, max_length=SLUG_MAX, pattern=SLUG_RE.pattern)]
+    order: int = Field(ge=1, le=50)
+    total: int = Field(ge=2, le=50)
+
+    @model_validator(mode="after")
+    def _check_order(self) -> GroupInfo:
+        if self.order > self.total:
+            raise ValueError("group.order must be <= group.total")
+        return self
+
+
 class ImageMeta(_MetaBase):
     caption: Annotated[Line, Field(min_length=1, max_length=80)]
     alt: Annotated[Line, Field(min_length=1, max_length=125)]
-    description: Annotated[Text, Field(min_length=1, max_length=20000)]
+    description: Annotated[Text, Field(min_length=1, max_length=20000)] | None = None
+    group: GroupInfo | None = None
+
+    @model_validator(mode="after")
+    def _check_description(self) -> ImageMeta:
+        if (self.group is None or self.group.order == 1) and self.description is None:
+            raise ValueError("description is required for standalone images and the first image of a group")
+        return self
 
 
 def validate_slug(slug: str) -> str:
