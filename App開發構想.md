@@ -1243,6 +1243,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 組圖依同一日期、擁有者、`visibility` 與 `group.slug` 合併為一篇貼文；每一個 `order` 到齊才歸檔，未到齊留在 `/Inbox`（2026-12-25）
 - 閱讀器 UI 必須具備良好響應式版面：手機為主要畫面，平板直向與桌面也必須正確顯示；版面依視窗寬度與 Material 3 斷點切換（2026-12-25）
 - 本機密鑰只存在本機 Windows 檢出：`backend/.env` 與 `backend/.onedrive-token.json` 不可提交或推送；Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token；需要本機值時在本機工作；`backend/.env.example` 只列出變數名稱（2026-12-25）
+- AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
 
 ### 已選定方向，但仍需技術驗證
 - Angular PWA 在 GitHub Pages 上的部署與深層連結
