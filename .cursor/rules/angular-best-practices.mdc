@@ -1,0 +1,85 @@
+---
+description: Angular 22 coding practices for standalone components, signals, OnPush defaults, signal inputs and outputs, and accessibility.
+globs: "**/*.{ts,html,scss,css}"
+alwaysApply: false
+---
+
+# Angular Best Practices
+
+Write functional, maintainable, performant, and accessible Angular 22 code. Prefer standalone components, signals, default OnPush change detection, `input()`/`output()`/`model()`, and WCAG AA accessibility.
+
+## TypeScript
+
+- Enable and follow strict type checking.
+- Prefer type inference when the type is obvious.
+- Avoid `any`. Use `unknown` when a type is uncertain, then narrow it.
+
+## Angular
+
+- Use standalone components, directives, and pipes. Do not introduce NgModules for new features.
+- Do not set `standalone: true` in `@Component`, `@Directive`, or `@Pipe`. Standalone is the default.
+- Do not set `changeDetection: ChangeDetectionStrategy.OnPush` explicitly. OnPush is the default.
+- Prefer zoneless change detection. Do not add Zone.js for new application code.
+- Use signals for state.
+- Lazy-load feature routes with `loadComponent` or `loadChildren`.
+- Put host bindings in the `host` object of `@Component` or `@Directive`. Do not use `@HostBinding` or `@HostListener`.
+- Use `NgOptimizedImage` for static images. It does not work for inline base64 images.
+
+## Accessibility
+
+- Pass AXE checks.
+- Meet WCAG AA, including focus management, color contrast, and ARIA attributes.
+- Prefer native interactive elements. For custom widgets such as menus, tabs, listboxes, and toolbars, use Angular Aria when `@angular/aria` is available, then style the ARIA states.
+
+## Components
+
+- Keep components small and focused on one responsibility.
+- Use `input()` and `output()` instead of `@Input()` and `@Output()`.
+- Use `model()` for two-way binding with `[(prop)]` instead of pairing `input()` with `output()`.
+- Use `computed()` for derived state.
+- Use `linkedSignal()` when writable state must stay synchronized with other reactive sources.
+- Prefer inline templates for small components.
+- Prefer Signal Forms (`@angular/forms/signals`) for new forms.
+- When not using Signal Forms, prefer Reactive forms over template-driven forms.
+- Do not use `ngClass`. Use `class` bindings.
+- Do not use `ngStyle`. Use `style` bindings.
+- Do not import `CommonModule`. Import only the directives and pipes the template uses, such as `AsyncPipe` or `DatePipe`.
+- For external templates and styles, use paths relative to the component TypeScript file.
+
+```typescript
+userId = input<string>('');
+userSelected = output<string>();
+```
+
+## State Management
+
+- Use signals for local component and service state.
+- Use `computed()` for derived state.
+- Keep state transformations pure and predictable.
+- Update signals with `set` or `update`. Do not use `mutate`.
+- For async reads, prefer `resource()` or `httpResource()`. Use `HttpClient` for writes.
+
+## Templates
+
+- Keep templates simple. Move complex logic into TypeScript.
+- Use native control flow (`@if`, `@for`, `@switch`, `@defer`) instead of `*ngIf`, `*ngFor`, and `*ngSwitch`.
+- Track `@for` items by a stable identity.
+- Use the async pipe for observables in templates.
+- Do not assume globals such as `new Date()` are available in templates.
+- Avoid expensive work in templates, such as building arrays, filtering, or sorting on every check. Derive values with `computed()`, a pure pipe, or a child component.
+
+```html
+@if (isVisible()) {
+  <section>Content</section>
+}
+@for (item of items(); track item.id) {
+  <section>{{ item.name }}</section>
+}
+```
+
+## Services
+
+- Give each service one responsibility.
+- Prefer `@Service()` for new singleton services.
+- Use `inject()` instead of constructor injection.
+- Keep service state in a private `signal()` and expose a readonly signal when callers should not mutate it.
