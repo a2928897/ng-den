@@ -14,11 +14,12 @@
 - 已經在進行中的工作不要搬移。
 - 只有使用者要求時才 push 或開 PR。
 
-## 本機密鑰
+## 本機參數與密鑰
 
-- 本機密鑰只存在 Windows 檢出 `<LOCAL_ONEDRIVE_ROOT>` 的 `backend/.env` 與 `backend/.onedrive-token.json`。
-- 不要提交、不要推送、不要印出密鑰。
-- 雲端 Agent 讀不到這些檔。需要本機值時在本機工作。
+- 需要本機路徑、Microsoft 應用程式 ID、應用程式服務名稱、Cloud 專案、Cloud Run 服務名、區域、專案編號或服務網址時，讀取本機 `backend/.env`。
+- 不要把 `backend/.env` 裡的實值寫回倉庫、規則、範例檔、提交說明、對話或日誌。
+- `backend/.env` 與 `backend/.onedrive-token.json` 只存在本機檢出，不可提交或推送。
+- 雲端 Agent 讀不到這些本機檔。需要實值的工作在本機做。
 - Cloud Run 從 Google Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token，不讀上述本機檔。
 - `backend/.env.example` 只列出變數名稱。
 - 遵循 `.cursor/rules/local-secrets.mdc`。
@@ -26,15 +27,14 @@
 ## 後端與部署
 
 - 後端執行環境是使用者本機或 Cloud Run。
-- 服務：`<CLOUD_RUN_SERVICE>`（完整閱讀器／後端）與 `<CLOUD_RUN_INGEST_SERVICE>`（投遞）。區域 `<GCP_REGION>`。
-- 網址：`https://reader.example.run.app`、`https://ingest.example.run.app`。
+- 完整閱讀器／後端與投遞閘道的服務名、區域與網址，從 `backend/.env` 的 `CLOUD_RUN_SERVICE`、`CLOUD_RUN_INGEST_SERVICE`、`GCP_REGION`、`CLOUD_RUN_URL`、`CLOUD_RUN_INGEST_URL` 讀取。
 - 使用者未要求時不要部署。
 - 部署後，本機檢出維持在 `main` 且與 `origin/main` 一致；未完成工作必須留在其分支時除外。
 
 ## OneDrive
 
-- OneDrive 服務名稱是 `<ONEDRIVE_APP_SERVICE>`，應用程式 ID 是 `00000000-0000-4000-8000-000000000000`。
-- 本機資料根目錄是 `<LOCAL_ONEDRIVE_ROOT>`；雲端資料根目錄是 `/ng-den`。
+- Microsoft 應用程式 ID 與服務名稱從 `backend/.env` 的 `MS_CLIENT_ID` 與 `MS_APP_SERVICE_NAME` 讀取。
+- 本機程式碼庫路徑從 `LOCAL_REPO_PATH` 讀取；本機資料根目錄從 `LOCAL_ONEDRIVE_ROOT` 讀取；雲端資料根目錄由 `ONEDRIVE_ROOT` 指定。
 - 上傳內容會自動歸檔。
 - Cloud Run 從 Google Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token。不要寫入任何 Client Secret 或 Token 值。
 

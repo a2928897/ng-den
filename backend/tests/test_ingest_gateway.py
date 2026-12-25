@@ -53,14 +53,14 @@ def _make_gateway_app(
     active_rec, active_key = new_agent_record(
         member_id="usr_01JFX000000000000000000001",
         member_handle="member",
-        member_name="成員乙",
+        member_name="Member",
         source="meta-muse",
-        note="Member's Meta Muse",
+        note="Member Meta Muse",
     )
     revoked_rec, revoked_key = new_agent_record(
         member_id="usr_01JFX000000000000000000002",
-        member_handle="admin",
-        member_name="成員甲",
+        member_handle="adminuser",
+        member_name="Admin",
         source="meta-muse",
         note=None,
     )
@@ -100,7 +100,7 @@ async def test_whoami_accepts_active_key_and_rejects_bad_or_revoked(fake_graph, 
         body = r_ok.json()
         assert body["agentId"] == active_rec.agentId
         assert body["memberHandle"] == "member"
-        assert body["memberName"] == "成員乙"
+        assert body["memberName"] == "Member"
         assert body["source"] == "meta-muse"
     await http.aclose()
 
@@ -117,7 +117,7 @@ async def test_submit_article_writes_attributed_pair_and_blocks_duplicate(fake_g
             "schemaVersion": 1,
             "title": "測試筆記",
             "summary": "測試摘要",
-            "tags": ["庭院", "筆記"],
+            "tags": ["筆記", "測試"],
             "source": "grok-bot",  # attacker tries to spoof source -> server must override to meta-muse
         },
         "file": {"contentBase64": base64.b64encode(md_bytes).decode("ascii")},
@@ -130,7 +130,7 @@ async def test_submit_article_writes_attributed_pair_and_blocks_duplicate(fake_g
         assert body["metaPath"] == "/ng-den/Inbox/2026-12-25/muse--member--private--sample-notes.meta.json"
         assert body["visibility"] == "private"
         assert body["submittedBy"]["memberHandle"] == "member"
-        assert body["submittedBy"]["memberName"] == "成員乙"
+        assert body["submittedBy"]["memberName"] == "Member"
 
         # Verify stored sidecar has forced source + visibility/owner + submittedBy + integrity
         stored_meta = json.loads(fake_graph.files[body["metaPath"]]["content"].decode("utf-8"))
