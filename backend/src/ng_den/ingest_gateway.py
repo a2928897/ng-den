@@ -22,6 +22,7 @@ import logging
 import time
 from collections import defaultdict, deque
 from datetime import date as Date, datetime, timedelta, timezone
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -136,6 +137,7 @@ def build_ingest_router(
     settings: Settings,
     *,
     rate_limiter: SlidingWindowRateLimiter | None = None,
+    on_accepted: Callable[[], Awaitable[None]] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1/ingest", tags=["ingest"])
     limiter = rate_limiter or SlidingWindowRateLimiter(
@@ -275,6 +277,11 @@ def build_ingest_router(
             path=body_path,
             bytes=len(clean_bytes),
         )
+        if on_accepted is not None:
+            try:
+                await on_accepted()
+            except Exception:
+                audit_log.exception("ingest archive follow-up failed")
         return {
             "status": "accepted",
             "kind": payload.kind,

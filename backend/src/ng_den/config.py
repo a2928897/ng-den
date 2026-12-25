@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     ingest_rate_limit_per_hour: int = 200
     ingest_registry_ttl_sec: float = 60.0
 
+    # Automatic Inbox archive (Cloud Run detection).
+    # Delta on /Inbox plus a periodic scan. Watch interval 0 disables the loop.
+    archive_watch_enabled: bool = True
+    archive_watch_interval_sec: float = 60.0
+    archive_after_ingest: bool = True
+    archive_min_age_sec: float = 15.0
+
     @property
     def is_configured(self) -> bool:
         return bool(self.ms_client_id and self.ms_client_secret)
