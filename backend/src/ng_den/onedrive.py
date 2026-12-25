@@ -475,16 +475,26 @@ class OneDriveAdapter:
     async def download_text(self, path: str) -> str:
         return (await self.download_bytes(path)).decode("utf-8")
 
-    async def delta(self, path: str = "/") -> dict:
-        """Return one page of the delta feed plus continuation links."""
-        if path == "/":
+    async def delta(self, path: str = "/", *, link: str | None = None) -> dict:
+        """Return one page of the delta feed plus continuation links.
+
+        Pass ``link`` to follow a stored ``@odata.nextLink`` or ``@odata.deltaLink``.
+        """
+        if link:
+            url = link
+        elif path == "/":
             url = "/me/drive/root/delta"
         else:
             url = f"/me/drive/root:{_graph_path(path)}:/delta"
         response = await self._request("GET", url)
         data = response.json()
+        items = []
+        for raw in data.get("value", []):
+            item = DriveItem.from_graph(raw).to_dict()
+            item["deleted"] = "deleted" in raw
+            items.append(item)
         return {
-            "items": [DriveItem.from_graph(item).to_dict() for item in data.get("value", [])],
+            "items": items,
             "nextLink": data.get("@odata.nextLink"),
             "deltaLink": data.get("@odata.deltaLink"),
         }

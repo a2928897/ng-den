@@ -11,6 +11,7 @@ endpoints as a Postman-style smoke test surface.
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 import httpx
@@ -20,6 +21,7 @@ from pydantic import BaseModel
 
 from ng_den.agents import AgentRegistrySource, CachedAgentRegistry, OneDriveAgentRegistryStore
 from ng_den.config import Settings
+from ng_den.inbox_sync import InboxSync, watch_inbox
 from ng_den.ingest_gateway import SlidingWindowRateLimiter, build_ingest_router
 from ng_den.onedrive import (
     GRAPH_BASE_URL,
@@ -86,12 +88,47 @@ def create_app(
     adapter = OneDriveAdapter(auth, client)
     registry_source = agent_registry_source or OneDriveAgentRegistryStore(adapter, settings.normalized_root)
     cached_registry = CachedAgentRegistry(registry_source, ttl=settings.ingest_registry_ttl_sec)
+    inbox_sync = InboxSync(
+        adapter,
+        settings.normalized_root,
+        min_age_seconds=settings.archive_min_age_sec,
+    )
+
+    async def archive_after_ingest() -> None:
+        if not settings.archive_after_ingest:
+            return
+        if not settings.is_configured or not store.has_token:
+            return
+        await inbox_sync.run(trigger="ingest", min_age_seconds=0)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        stop = asyncio.Event()
+        watch_task: asyncio.Task[None] | None = None
+        if (
+            settings.archive_watch_enabled
+            and settings.archive_watch_interval_sec > 0
+            and settings.is_configured
+        ):
+            watch_task = asyncio.create_task(
+                watch_inbox(
+                    inbox_sync,
+                    settings.archive_watch_interval_sec,
+                    stop,
+                    ready=lambda: store.has_token,
+                ),
+                name="inbox-watch",
+            )
         try:
             yield
         finally:
+            stop.set()
+            if watch_task is not None:
+                watch_task.cancel()
+                try:
+                    await watch_task
+                except asyncio.CancelledError:
+                    pass
             if own_client:
                 await client.aclose()
 
@@ -101,6 +138,7 @@ def create_app(
     app.state.adapter = adapter
     app.state.token_store = store
     app.state.agent_registry = cached_registry
+    app.state.inbox_sync = inbox_sync
 
     # -- health -----------------------------------------------------------
     @app.get("/health")
@@ -113,7 +151,13 @@ def create_app(
 
     # -- hardened Ingestion Gateway (always mounted) ----------------------
     app.include_router(
-        build_ingest_router(adapter, cached_registry, settings, rate_limiter=rate_limiter)
+        build_ingest_router(
+            adapter,
+            cached_registry,
+            settings,
+            rate_limiter=rate_limiter,
+            on_accepted=archive_after_ingest,
+        )
     )
 
     if settings.app_mode == "ingest":
@@ -231,6 +275,20 @@ def create_app(
             return await adapter.delta(path)
         except OneDriveError as exc:
             raise _graph_error(exc) from exc
+
+    @app.post("/api/v1/system/inbox-sync")
+    async def inbox_sync_now() -> dict:
+        """Detect Inbox changes and archive ready items. Private full-mode only."""
+        _require_configured(settings)
+        if not store.has_token:
+            raise HTTPException(status_code=401, detail="OneDrive is not connected")
+        try:
+            result = await inbox_sync.run(trigger="http")
+        except NotAuthorizedError as exc:
+            raise _graph_error(exc) from exc
+        except OneDriveError as exc:
+            raise _graph_error(exc) from exc
+        return result.to_dict()
 
     return app
 
