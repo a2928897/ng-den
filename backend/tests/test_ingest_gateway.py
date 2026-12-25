@@ -173,6 +173,81 @@ async def test_visibility_family_and_invalid_values(fake_graph, settings, token_
     await http.aclose()
 
 
+async def test_submit_grouped_images_allows_omitting_description_after_first(fake_graph, settings, token_store):
+    app, http, active_key, _, _ = _make_gateway_app(fake_graph, settings, token_store)
+    headers = {"Authorization": f"Bearer {active_key}"}
+    png_b64 = base64.b64encode(_make_png()).decode("ascii")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        # Image 1 of 3: requires description
+        r1 = await client.post(
+            "/api/v1/ingest/items",
+            headers=headers,
+            json={
+                "kind": "image",
+                "visibility": "family",
+                "date": "2026-12-25",
+                "slug": "autumn-01",
+                "meta": {
+                    "schemaVersion": 1,
+                    "title": "少林秋色（一）",
+                    "caption": "第一張",
+                    "alt": "銀杏大道",
+                    "description": "這是一組 3 張的秋色組圖全文。",
+                    "tags": ["旅遊", "攝影"],
+                    "group": {"slug": "shaolin-autumn", "order": 1, "total": 3},
+                },
+                "file": {"contentBase64": png_b64},
+            },
+        )
+        assert r1.status_code == 201, r1.text
+
+        # Image 2 of 3: description may be omitted
+        r2 = await client.post(
+            "/api/v1/ingest/items",
+            headers=headers,
+            json={
+                "kind": "image",
+                "visibility": "family",
+                "date": "2026-12-25",
+                "slug": "autumn-02",
+                "meta": {
+                    "schemaVersion": 1,
+                    "title": "少林秋色（二）",
+                    "caption": "第二張",
+                    "alt": "紅牆落葉",
+                    "tags": ["旅遊", "攝影"],
+                    "group": {"slug": "shaolin-autumn", "order": 2, "total": 3},
+                },
+                "file": {"contentBase64": png_b64},
+            },
+        )
+        assert r2.status_code == 201, r2.text
+        stored2 = json.loads(fake_graph.files[r2.json()["metaPath"]]["content"].decode("utf-8"))
+        assert stored2["group"] == {"slug": "shaolin-autumn", "order": 2, "total": 3}
+
+        # Standalone image without description must still be rejected
+        r_bad = await client.post(
+            "/api/v1/ingest/items",
+            headers=headers,
+            json={
+                "kind": "image",
+                "date": "2026-12-25",
+                "slug": "no-desc",
+                "meta": {
+                    "schemaVersion": 1,
+                    "title": "缺說明",
+                    "caption": "c",
+                    "alt": "a",
+                    "tags": ["t"],
+                },
+                "file": {"contentBase64": png_b64},
+            },
+        )
+        assert r_bad.status_code == 400
+    await http.aclose()
+
+
 async def test_submit_image_sanitizes_exif_and_strips_polyglot_tail(fake_graph, settings, token_store):
     app, http, active_key, _, _ = _make_gateway_app(fake_graph, settings, token_store)
     headers = {"Authorization": f"Bearer {active_key}"}
