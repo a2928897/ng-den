@@ -12,6 +12,8 @@
 > 6. 不做推播通知，App 以**定期輪詢**取得其他成員的新留言與按讚（6.7）
 > 7. **Inbox 定版（2026-12-25）**：取消依來源分資料夾，改為統一的日期收件資料夾，來源以檔名前綴（`muse--`／`grok--`）+ sidecar `source` 欄位 + Catalog `source` 欄位三重記錄以便追蹤；正式庫 `/Content` 不分來源。完整規範見 `docs/CONTENT_SCHEMA.md`
 > 8. **投遞路徑分流與高資安防線（2026-12-25）**：Meta Muse 無原生 OneDrive 連接器，不直接接入 Microsoft Graph，改經由 **Backend 受限投遞閘道（Ingestion Gateway）** 推送至 `/Inbox`；Grok Bot 維持原生 OneDrive 連線直寫 `/Inbox`。閘道採用獨立金鑰／簽章驗證、嚴格檔案與圖片解碼檢查、速率限制與稽核日誌（3.1.1）
+> 9. **多家人 Agent 歸屬標記與前端主導快取同步（2026-12-25）**：每位家人的 Muse 各自持有獨立可撤銷金鑰，閘道自動以 `{prefix}--{memberHandle}--{visibility}--{slug}` 命名並在 sidecar 寫入 `submittedBy` 所屬人員標記（詳見 `docs/MUSE_INGEST_GUIDE.md`）；前端以 `manifest.json` 主導比對，採本機永久快取（不可變媒體）＋增量同步（`since` / `sinceVersion`）＋歷史年份分區按需載入，避免重複請求後端（詳見 `docs/CONTENT_SCHEMA.md` 3.4）
+> 10. **內容權限分區（2026-12-25）**：新增 `visibility` 屬性（`private` 預設／`family`），Muse 推送時宣告、檔名帶權限段供人眼辨識，但權限判斷一律以 sidecar／Catalog 欄位為準；正式庫拆為 `/Content/Family` 與 `/Content/Private/{memberId}`、Catalog 拆為 `family` 與 `private/{memberId}` 分區。擁有者也不得檢視他人的私人內容，私人內容僅本人登入後在其專區可見（詳見 `docs/CONTENT_SCHEMA.md` 第 0、2、3 節）
 
 ## 核心定位
 
@@ -130,7 +132,7 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 |---|---|
 | **來源身分驗證** | 每個外部 Agent 核發獨立 API Key／HMAC 簽章金鑰，存放於 Google Secret Manager；與家庭成員 JWT 及 Microsoft Graph Token 完全隔離。採常數時間比對，支援隨時撤銷與輪替；未授權請求一律回 `401`/`403` |
 | **最小權限** | 閘道**只能寫入** `/AI-E-Book/Inbox/{yyyy-mm-dd}/`，不可讀取、修改或刪除 `/Content`、`/Catalog`、`/UserData`、`/System` |
-| **檔名與路徑防禦** | 拒絕任何路徑遍歷字元（`..`、`/`、`\`、null byte）；檔名必須符合嚴格白名單正規式（例如 `^muse--[a-z0-9]+(?:-[a-z0-9]+)*\.(md\|png\|jpg\|jpeg\|webp\|meta\.json)$`），且前綴必須與 sidecar 的 `source` 欄位一致 |
+| **檔名與路徑防禦** | 拒絕任何路徑遍歷字元（`..`、`/`、`\`、null byte）；檔名由閘道依金鑰與宣告伺服器組裝（`{prefix}--{memberHandle}--{visibility}--{slug}`），Agent 不自訂檔名；前綴必須與 sidecar 的 `source`、權限段必須與 `visibility` 欄位一致 |
 | **檔案大小限制** | Markdown ≤ 2 MB、sidecar JSON ≤ 256 KB、圖片 ≤ 20 MB；超過立即拒絕（`413`） |
 | **檔案內容與圖片防禦** | 不只看副檔名：檢查 Magic Bytes 並以圖片函式庫（Pillow）實際解碼驗證，衍生圖重新編碼為 WebP；拒絕損毀檔、偽裝圖片、SVG（可能含腳本）或 Polyglot 檔案 |
 | **惡意訊息／XSS 防禦** | 文字與 JSON 強制 UTF-8 與 Schema 驗證；前端渲染 Markdown 與圖片說明前一律嚴格 sanitize |
@@ -185,33 +187,28 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 │
 ├── /Inbox                                       ← 統一日期收件，不分來源資料夾
 │   └── /2026-12-24
-│       ├── muse--article-slug.md
-│       ├── muse--article-slug.meta.json
-│       ├── muse--sunset-temple.png
-│       ├── muse--sunset-temple.meta.json    ← 圖片說明 sidecar（必填）
-│       ├── grok--article-slug.md
-│       └── grok--article-slug.meta.json
+│       ├── muse--owner--family--article-slug.md
+│       ├── muse--owner--family--article-slug.meta.json
+│       ├── muse--member--private--sunset-temple.png
+│       ├── muse--member--private--sunset-temple.meta.json    ← 圖片說明 sidecar（必填）
+│       ├── grok--owner--family--article-slug.md
+│       └── grok--owner--family--article-slug.meta.json
 │
-├── /Content
-│   ├── /Articles
-│   │   └── /2026
-│   │       └── /12
-│   │           ├── art_01JFX8….md
-│   │           └── art_01JFX8….meta.json
-│   │
-│   └── /Images
-│       └── /2026
-│           └── /12
-│               └── /img_01JFX7…              ← 每張圖片一個資料夾，以 Content ID 命名
-│                   ├── original.png          ← 原圖（保留原始格式）
-│                   ├── display.webp          ← 顯示用（長邊 1600px）
-│                   ├── thumb.webp            ← 縮圖（長邊 480px）
-│                   └── meta.json             ← 圖片說明與 Metadata
+├── /Content                                     ← 依 visibility 分區（private 僅本人、family 全家可見）
+│   ├── /Family                                  ← 通用內容：所有家庭成員可見
+│   │   ├── /Articles/2026/12/…
+│   │   └── /Images/2026/12/img_01JFX7…/         ← original.png / display.webp / thumb.webp / meta.json
+│   └── /Private/{memberId}                      ← 個人內容：只有該成員本人可見（擁有者也看不到他人的）
+│       ├── /Articles/2026/12/…
+│       └── /Images/2026/12/img_…/
 │
 ├── /Catalog
-│   ├── manifest.json
-│   ├── articles-2026.json
-│   └── images-2026.json
+│   ├── /family                                  ← 全家共用分區
+│   │   ├── manifest.json
+│   │   ├── articles-2026.json
+│   │   └── images-2026.json
+│   └── /private/{memberId}/                     ← 每位成員專屬分區（結構同上）
+│       └── manifest.json …
 │
 ├── /UserData
 │   ├── members.json                           ← 家庭成員名單、角色、登入身分對應
@@ -241,8 +238,8 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 | 路徑 | 寫入者 | 說明 |
 |---|---|---|
 | `/Inbox` | Meta Muse、Grok Bot | AI Agent 唯一允許寫入的內容入口 |
-| `/Content` | Backend | 驗證通過後的正式內容；Agent 不直接改寫已編目檔案 |
-| `/Catalog` | Backend | JSON 資料庫；前端與 Agent 皆不可直接覆寫 |
+| `/Content/Family`、`/Content/Private/{memberId}` | Backend | 驗證通過後的正式內容，依 `visibility` 分區；Agent 不直接改寫已編目檔案 |
+| `/Catalog/family`、`/Catalog/private/{memberId}` | Backend | JSON 資料庫；前端與 Agent 皆不可直接覆寫。每位成員只讀通用＋自己的私人分區 |
 | `/UserData/members.json` | Backend（僅擁有者／管理員操作） | 成員名單與角色 |
 | `/UserData/Users/{userId}` | Backend（代表該成員） | 個人偏好、書籤、閱讀進度；需處理同一成員跨裝置同時更新 |
 | `/UserData/Interactions` | Backend（代表各成員） | 點讚與留言；多位成員可能同時寫入同一檔案 |
@@ -250,6 +247,7 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 
 並行與衝突處理原則：
 - 不同 Agent 統一寫入 `/Inbox/{date}/`，靠檔名前綴（`muse--`／`grok--`）區分來源並避免同名碰撞；前綴必須與 sidecar 的 `source` 欄位一致（對照表見 `docs/CONTENT_SCHEMA.md` 第 0 節）
+- 內容權限以 sidecar／Catalog 的 `visibility`＋`ownerMemberId` 為準（檔名權限段僅供辨識）；`private` 歸入 `/Content/Private/{memberId}` 與 `/Catalog/private/{memberId}`，`family` 歸入 `/Content/Family` 與 `/Catalog/family`；未宣告預設 `private`，擁有者亦不得檢視他人私人內容
 - 同一路徑若可能被重複提交，檔名應包含穩定 Content ID 或日期＋slug，避免無意義的重複檔
 - Backend 更新 Catalog、UserData、System 時使用 OneDrive `eTag`／`If-Match`，衝突時重新讀取、重新套用操作後再寫入
 - 未完成上傳的檔案不得進入 Catalog；Backend 應以檔案大小穩定、必要 sidecar Metadata 齊全作為可處理條件
@@ -372,7 +370,7 @@ Library 的入口。
    ┌────────────────┬───────────┼─────────────────┬────────────────────┐
    ▼                ▼           ▼                 ▼                    ▼
 圖片檔案          圖片說明     Catalog 項目       互動檔                互動摘要
-/Content/Images/  meta.json    images-2026.json   /UserData/Interactions/  interaction-summary-
+/Content/Family/Images/（或 Private/{memberId}/Images/）  meta.json    images-2026.json   /UserData/Interactions/  interaction-summary-
 2026/12/img_…/    （同資料夾） 中的一筆           2026/img_….json          2026.json 中的一筆
 original/display/
 thumb
@@ -380,9 +378,9 @@ thumb
 
 | 資料 | 位置 | 寫入者 | 生命週期 | 可否重建 |
 |---|---|---|---|---|
-| 圖片檔案 | `/Content/Images/{yyyy}/{mm}/{contentId}/` | Backend（來自 Agent） | 與內容相同 | 原圖不可重建；衍生圖可重建 |
+| 圖片檔案 | `/Content/Family/Images/{yyyy}/{mm}/{contentId}/` 或 `/Content/Private/{memberId}/Images/{yyyy}/{mm}/{contentId}/`（依 `visibility`） | Backend（來自 Agent） | 與內容相同 | 原圖不可重建；衍生圖可重建 |
 | 圖片說明 | 同資料夾 `meta.json` | Backend（來自 Agent，未來可由使用者編輯） | 與內容相同，可修訂 | 不可重建（原始資料） |
-| Catalog 項目 | `/Catalog/images-{yyyy}.json` | Backend | 由前兩者推導 | 可由 `/Content` 重建 |
+| Catalog 項目 | `/Catalog/family/images-{yyyy}.json` 或 `/Catalog/private/{memberId}/images-{yyyy}.json` | Backend | 由前兩者推導 | 可由 `/Content` 重建 |
 | 互動檔 | `/UserData/Interactions/{yyyy}/{contentId}.json` | Backend（代表各成員） | 與成員相關 | 不可重建（原始資料） |
 | 互動摘要 | `/UserData/Interactions/interaction-summary-{yyyy}.json` | Backend | 由互動檔推導 | 可由互動檔重建 |
 
@@ -390,7 +388,8 @@ thumb
 - **圖片與說明放在同一資料夾**：搬移、備份、刪除時永遠一起處理，不會出現「有圖無說明」
 - **說明是原始資料、Catalog 只放摘要**：列表只需要 `title`／`caption`／`alt`，完整說明在進入圖片詳情頁時才載入
 - **互動與內容分離**：重建 Catalog、重新產生縮圖、修訂說明都不會影響點讚與留言
-- **路徑可由 Content ID 與年份直接推算**：不需要額外的對照表
+- **路徑可由 Content ID 與年份直接推算**：不需要額外的對照表（權限分區由 Catalog 的 `visibility` 決定，不由檔名猜測）
+- **權限隔離在清單層**：私人內容不會出現在他人下載的 Catalog 中，不是「下載後在前端隱藏」；擁有者與管理員同樣看不到他人的 `private` 內容
 - **互動模型通用化**：以 `targetType` + `targetId` 表示互動對象，未來文章也能直接套用點讚與留言
 
 ### 6.2 Content ID 規則
@@ -403,7 +402,7 @@ thumb
 
 ### 6.3 圖片說明檔（`meta.json`）
 
-AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{slug}.meta.json` 提交（前綴與 `source` 欄位須依對照表一致），Backend 驗證並補上系統欄位後存為 `/Content/.../{contentId}/meta.json`。完整投遞與驗證規則見 `docs/CONTENT_SCHEMA.md`。
+AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug}.meta.json` 提交（前綴與 `source`、權限段與 `visibility`／`ownerMemberId` 須依對照表一致），Backend 驗證並補上系統欄位後，依 `visibility` 存入 `/Content/Family/.../{contentId}/meta.json` 或 `/Content/Private/{ownerMemberId}/.../{contentId}/meta.json`。完整投遞與驗證規則見 `docs/CONTENT_SCHEMA.md`。
 
 ```json
 {
@@ -1196,7 +1195,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - UI 採用 Angular Material 3 + Angular Aria，支援主題色與明暗模式切換
 - 流暢操作體驗是前端第一優先非功能需求，採 Local-first 設計
 - 圖片、說明、互動紀錄以 Content ID 關聯；互動資料依內容分檔，與 Catalog 分離
-- Inbox 統一日期收件、來源以檔名前綴（`muse--`／`grok--`）+ `source` 欄位追蹤；`/Content` 與 Catalog 不依來源分區（細節見 `docs/CONTENT_SCHEMA.md`）
+- Inbox 統一日期收件、來源以檔名前綴（`muse--`／`grok--`）+ `source` 欄位追蹤；`/Content` 與 Catalog 不依來源分區，但依 `visibility` 分 Family／Private（細節見 `docs/CONTENT_SCHEMA.md`）
 - 點讚與留言開放多位家庭成員使用，採 owner 開通制與 owner／admin／member／viewer 角色權限
 - 家人使用 owner 開通的平台帳號密碼登入，不使用 Microsoft／Google 等第三方登入；只有 Backend 以 owner 的 Microsoft 帳號存取 OneDrive
 - 帳號管理第一版使用命令列工具，管理後台頁面列為後續功能

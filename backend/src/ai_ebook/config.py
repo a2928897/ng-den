@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     gcp_project_id: str = ""
     gcp_refresh_token_secret_id: str = "ai-ebook-onedrive-refresh-token"
 
+    # Service surface:
+    # - "full": all routes (local dev / private Cloud Run)
+    # - "ingest": /health + /api/v1/ingest/* only (public Ingestion Gateway)
+    app_mode: Literal["full", "ingest"] = "full"
+    ingest_rate_limit_per_min: int = 30
+    ingest_rate_limit_per_hour: int = 200
+    ingest_registry_ttl_sec: float = 60.0
+
     @property
     def is_configured(self) -> bool:
         return bool(self.ms_client_id and self.ms_client_secret)
