@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from ng_den.agents import AgentRegistry, new_agent_record
 from ng_den.cli import build_parser
 from ng_den.inbox_sync import InboxSync, watch_inbox
+from conftest import OWNER_HEADERS
 from ng_den.main import create_app
 from test_archive import ROOT, FakeArchiveGraph, _adapter, _put_grouped_image, _sidecar
 
@@ -145,7 +146,7 @@ def test_full_mode_http_sync_archives_inbox(settings, token_store):
     name = _put_article(graph, "2026-12-26", "http-sync")
     app, http = _http_app(settings, token_store, graph)
     with TestClient(app) as client:
-        response = client.post("/api/v1/system/inbox-sync")
+        response = client.post("/api/v1/system/inbox-sync", headers=OWNER_HEADERS)
     assert response.status_code == 200
     body = response.json()
     assert body["trigger"] == "http"
