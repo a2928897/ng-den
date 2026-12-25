@@ -10,6 +10,7 @@
 > 4. 新增「**圖片說明與互動（點讚、留言）資料模型**」，定義圖片、說明檔與互動紀錄的關聯方式（第六章）
 > 5. 互動功能**開放多位家庭成員使用**：新增成員與角色權限模型（6.8）；家人使用**擁有者開通的帳號密碼**登入，不需要 Microsoft／Google 帳號，只有 Backend 以擁有者的 Microsoft 帳號存取 OneDrive（9.2）；個人資料（偏好、書籤、閱讀進度）改為每位成員各自一份
 > 6. 不做推播通知，App 以**定期輪詢**取得其他成員的新留言與按讚（6.7）
+> 7. **Inbox 定版（2026-12-25）**：取消依來源分資料夾，改為統一的日期收件資料夾，來源以檔名前綴（`muse--`／`grok--`）+ sidecar `source` 欄位 + Catalog `source` 欄位三重記錄以便追蹤；正式庫 `/Content` 不分來源。完整規範見 `docs/CONTENT_SCHEMA.md`
 
 ## 核心定位
 
@@ -165,17 +166,14 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 ```text
 /AI-E-Book                                     ← OneDrive 根目錄下的資料根目錄
 │
-├── /Inbox
-│   ├── /meta-muse
-│   │   └── /2026-12-24
-│   │       ├── article-slug.md
-│   │       ├── article-slug.meta.json
-│   │       ├── sunset-temple.png
-│   │       └── sunset-temple.meta.json      ← 圖片說明 sidecar（必填）
-│   └── /grok-bot
-│       └── /2026-12-24
-│           ├── article-slug.md
-│           └── article-slug.meta.json
+├── /Inbox                                       ← 統一日期收件，不分來源資料夾
+│   └── /2026-12-24
+│       ├── muse--article-slug.md
+│       ├── muse--article-slug.meta.json
+│       ├── muse--sunset-temple.png
+│       ├── muse--sunset-temple.meta.json    ← 圖片說明 sidecar（必填）
+│       ├── grok--article-slug.md
+│       └── grok--article-slug.meta.json
 │
 ├── /Content
 │   ├── /Articles
@@ -234,7 +232,7 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 | `/System` | Backend | Delta Token、匯入狀態、同步歷史 |
 
 並行與衝突處理原則：
-- 不同 Agent 寫入各自的 `/Inbox/{source}/{date}/` 路徑，降低互相覆蓋的機率
+- 不同 Agent 統一寫入 `/Inbox/{date}/`，靠檔名前綴（`muse--`／`grok--`）區分來源並避免同名碰撞；前綴必須與 sidecar 的 `source` 欄位一致（對照表見 `docs/CONTENT_SCHEMA.md` 第 0 節）
 - 同一路徑若可能被重複提交，檔名應包含穩定 Content ID 或日期＋slug，避免無意義的重複檔
 - Backend 更新 Catalog、UserData、System 時使用 OneDrive `eTag`／`If-Match`，衝突時重新讀取、重新套用操作後再寫入
 - 未完成上傳的檔案不得進入 Catalog；Backend 應以檔案大小穩定、必要 sidecar Metadata 齊全作為可處理條件
@@ -383,12 +381,12 @@ thumb
 - 格式：`{前綴}_{ULID}`，前綴為 `img`（圖片）、`art`（文章）、`cmt`（留言）、`op`（操作）、`usr`（成員）
 - ULID 具時間排序性，適合作為檔名與清單排序依據
 - **由 Backend 在首次歸檔時產生**，之後永不改變；Agent 只提供 slug 作為參考
-- 冪等判斷：Backend 在 `ingestion-state.json` 記錄「來源路徑 + 內容 SHA-256」與 Content ID 的對應；同一內容重複送入時沿用既有 Content ID，不建立新項目
+- 冪等判斷：Backend 在 `ingestion-state.json` 記錄冪等鍵「`source | inbox basename | SHA-256`」與 Content ID 的對應；同一內容重複送入時沿用既有 Content ID，不建立新項目（見 `docs/CONTENT_SCHEMA.md` 第 5 節）
 - 前端路由直接使用 Content ID：`/gallery/img_01JFX7…`，可分享、可加入書籤、可離線開啟
 
 ### 6.3 圖片說明檔（`meta.json`）
 
-AI Agent 在 `/Inbox` 以 `{slug}.meta.json` 提交，Backend 驗證並補上系統欄位後存為 `/Content/.../{contentId}/meta.json`。
+AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{slug}.meta.json` 提交（前綴與 `source` 欄位須依對照表一致），Backend 驗證並補上系統欄位後存為 `/Content/.../{contentId}/meta.json`。完整投遞與驗證規則見 `docs/CONTENT_SCHEMA.md`。
 
 ```json
 {
@@ -1181,6 +1179,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - UI 採用 Angular Material 3 + Angular Aria，支援主題色與明暗模式切換
 - 流暢操作體驗是前端第一優先非功能需求，採 Local-first 設計
 - 圖片、說明、互動紀錄以 Content ID 關聯；互動資料依內容分檔，與 Catalog 分離
+- Inbox 統一日期收件、來源以檔名前綴（`muse--`／`grok--`）+ `source` 欄位追蹤；`/Content` 與 Catalog 不依來源分區（細節見 `docs/CONTENT_SCHEMA.md`）
 - 點讚與留言開放多位家庭成員使用，採 owner 開通制與 owner／admin／member／viewer 角色權限
 - 家人使用 owner 開通的平台帳號密碼登入，不使用 Microsoft／Google 等第三方登入；只有 Backend 以 owner 的 Microsoft 帳號存取 OneDrive
 - 帳號管理第一版使用命令列工具，管理後台頁面列為後續功能
