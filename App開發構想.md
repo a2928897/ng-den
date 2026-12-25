@@ -19,6 +19,7 @@
 > 13. **閱讀器響應式版面（2026-12-25）**：閱讀器 UI 必須具備良好的響應式版面。手機是主要畫面；平板直向與桌面也必須正確顯示。版面依視窗寬度與 Material 3 斷點切換（8.10）
 > 14. **本機密鑰（2026-12-25）**：`backend/.env` 與 `backend/.onedrive-token.json` 只存在本機檢出，不可提交或推送。Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token。需要這些本機值、路徑或部署識別時，讀取本機 `backend/.env`，不要把實值寫回倉庫；雲端 Agent 讀不到這些檔案。`backend/.env.example` 只列出變數名稱（見 9.1 與 `.cursor/rules/local-secrets.mdc`）
 > 15. **擁有者路由由後端拒絕（2026-12-26）**：完整模式的 OneDrive／OAuth／inbox-sync／PoC 路由必須由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入 JWT 不能列出、寫入或中斷 OneDrive，也不能觸發 inbox sync。PoC 路由預設關閉。投遞模式對這些路由維持 404。公開投遞服務不對匿名呼叫者提供 `/docs`、`/redoc`、`/openapi.json`。
+> 16. **開源授權（2026-12-26）**：本專案的開源授權是 MIT。授權全文見根目錄 `LICENSE`。
 
 ## 核心定位
 
@@ -1250,6 +1251,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 閱讀器 UI 必須具備良好響應式版面：手機為主要畫面，平板直向與桌面也必須正確顯示；版面依視窗寬度與 Material 3 斷點切換（2026-12-25）
 - 本機密鑰只存在本機檢出：`backend/.env` 與 `backend/.onedrive-token.json` 不可提交或推送；Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token；需要本機值時在本機工作；`backend/.env.example` 只列出變數名稱（2026-12-25）
 - 擁有者 OneDrive／OAuth／inbox-sync／PoC 路由由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入 JWT 不能操作這些路由。PoC 路由預設關閉（2026-12-26）
+- 開源授權是 MIT（2026-12-26）
 - AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
 
 ### 已選定方向，但仍需技術驗證
