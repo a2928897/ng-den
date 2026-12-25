@@ -22,8 +22,8 @@ MEMBER_ID = "usr_01JFZ4AAAAAAAAAAAAAAAAAAAA"
 ADMIN_ID = "usr_01JFZ5AAAAAAAAAAAAAAAAAAAA"
 GUEST_ID = "usr_01JFZ6AAAAAAAAAAAAAAAAAAAA"
 OWNER_PASSWORD = "Owner-Read-9"
-MOM_PASSWORD = "Member-Read-9"
-DAD_PASSWORD = "Admin-Read-99"
+MEMBER_PASSWORD = "Member-Read-9"
+ADMIN_PASSWORD = "Admin-Read-99"
 GUEST_PASSWORD = "Guest-Read-9"
 
 
@@ -41,16 +41,16 @@ def _members_doc() -> dict:
         "members": [
             {
                 "userId": OWNER_ID,
-                "displayName": "成員甲",
+                "displayName": "Owner",
                 "avatarColor": "#3b6ea5",
-                "username": "member-a",
+                "username": "owner",
                 "role": "owner",
                 "status": "active",
                 "createdAt": "2026-12-25T10:00:00+08:00",
             },
             {
                 "userId": MEMBER_ID,
-                "displayName": "成員乙",
+                "displayName": "Member",
                 "avatarColor": "#a5523b",
                 "username": "member",
                 "role": "member",
@@ -59,16 +59,16 @@ def _members_doc() -> dict:
             },
             {
                 "userId": ADMIN_ID,
-                "displayName": "成員甲",
+                "displayName": "Admin",
                 "avatarColor": "#3b8a5a",
-                "username": "admin",
+                "username": "adminuser",
                 "role": "admin",
                 "status": "active",
                 "createdAt": "2026-12-25T10:40:00+08:00",
             },
             {
                 "userId": GUEST_ID,
-                "displayName": "訪客",
+                "displayName": "Guest",
                 "avatarColor": "#666666",
                 "username": "guest",
                 "role": "viewer",
@@ -95,8 +95,8 @@ def _credentials_doc() -> dict:
         "revision": 1,
         "credentials": {
             OWNER_ID: row(OWNER_PASSWORD),
-            MEMBER_ID: row(MOM_PASSWORD),
-            ADMIN_ID: row(DAD_PASSWORD),
+            MEMBER_ID: row(MEMBER_PASSWORD),
+            ADMIN_ID: row(ADMIN_PASSWORD),
             GUEST_ID: row(GUEST_PASSWORD),
         },
     }
@@ -196,7 +196,7 @@ def test_login_and_me(settings, token_store):
     graph = FakeFamilyGraph()
     _seed_users(graph)
     with _client(settings, token_store, graph) as client:
-        tokens = _login(client, "member", MOM_PASSWORD)
+        tokens = _login(client, "member", MEMBER_PASSWORD)
         me = client.get("/api/v1/me", headers=_auth(tokens))
         members = client.get("/api/v1/members", headers=_auth(tokens))
     assert me.status_code == 200
@@ -204,7 +204,7 @@ def test_login_and_me(settings, token_store):
     assert me.json()["role"] == "member"
     assert members.status_code == 200
     names = {row["displayName"] for row in members.json()["members"]}
-    assert names == {"成員甲", "成員乙", "成員甲", "訪客"}
+    assert names == {"Owner", "Member", "Admin", "Guest"}
     assert all("passwordHash" not in row and "username" not in row for row in members.json()["members"])
 
 
@@ -216,7 +216,7 @@ def test_login_hides_unknown_user_and_locks_after_failures(settings, token_store
         wrong = client.post("/api/v1/auth/login", json={"username": "member", "password": "wrong-password"})
         for _ in range(4):
             client.post("/api/v1/auth/login", json={"username": "member", "password": "wrong-password"})
-        locked = client.post("/api/v1/auth/login", json={"username": "member", "password": MOM_PASSWORD})
+        locked = client.post("/api/v1/auth/login", json={"username": "member", "password": MEMBER_PASSWORD})
     assert missing.status_code == 401
     assert wrong.status_code == 401
     assert missing.json()["detail"] == wrong.json()["detail"] == "帳號或密碼錯誤"
@@ -227,7 +227,7 @@ def test_refresh_logout_and_password_change_invalidate_tokens(settings, token_st
     graph = FakeFamilyGraph()
     _seed_users(graph)
     with _client(settings, token_store, graph) as client:
-        tokens = _login(client, "member", MOM_PASSWORD)
+        tokens = _login(client, "member", MEMBER_PASSWORD)
         refreshed = client.post("/api/v1/auth/refresh", json={"refreshToken": tokens["refreshToken"]})
         assert refreshed.status_code == 200
         logout = client.post(
@@ -238,10 +238,10 @@ def test_refresh_logout_and_password_change_invalidate_tokens(settings, token_st
         assert logout.status_code == 200
         reuse = client.post("/api/v1/auth/refresh", json={"refreshToken": tokens["refreshToken"]})
         assert reuse.status_code == 401
-        tokens = _login(client, "member", MOM_PASSWORD)
+        tokens = _login(client, "member", MEMBER_PASSWORD)
         changed = client.put(
             "/api/v1/me/password",
-            json={"oldPassword": MOM_PASSWORD, "newPassword": "Member-Newpass-9"},
+            json={"oldPassword": MEMBER_PASSWORD, "newPassword": "Member-Newpass-9"},
             headers=_auth(tokens),
         )
         assert changed.status_code == 200
@@ -258,7 +258,7 @@ def test_must_change_password_blocks_catalog(settings, token_store):
     credentials["credentials"][MEMBER_ID]["mustChangePassword"] = True
     graph.put(f"{ROOT}/System/credentials.json", json.dumps(credentials))
     with _client(settings, token_store, graph) as client:
-        tokens = _login(client, "member", MOM_PASSWORD)
+        tokens = _login(client, "member", MEMBER_PASSWORD)
         blocked = client.get("/api/v1/catalog/family/manifest", headers=_auth(tokens))
         me = client.get("/api/v1/me", headers=_auth(tokens))
     assert tokens["mustChangePassword"] is True
@@ -270,9 +270,9 @@ def test_must_change_password_blocks_catalog(settings, token_store):
 async def test_catalog_article_image_and_private_isolation(settings, token_store):
     graph = FakeFamilyGraph()
     _seed_users(graph)
-    _put_article(graph, visibility="family", owner=OWNER_ID, slug="family-notes", handle="member-a")
+    _put_article(graph, visibility="family", owner=OWNER_ID, slug="family-notes", handle="owner")
     _put_article(graph, visibility="private", owner=MEMBER_ID, slug="member-notes", handle="member")
-    _put_image(graph, visibility="family", owner=OWNER_ID, slug="family-gate", handle="member-a")
+    _put_image(graph, visibility="family", owner=OWNER_ID, slug="family-gate", handle="owner")
     await _archive(settings, token_store, graph)
 
     family_articles = json.loads(graph.files[f"{ROOT}/Catalog/family/articles-2026.json"])
@@ -283,8 +283,8 @@ async def test_catalog_article_image_and_private_isolation(settings, token_store
     private_article_id = private_articles["items"][0]["id"]
 
     with _client(settings, token_store, graph) as client:
-        member = _login(client, "member", MOM_PASSWORD)
-        owner = _login(client, "member-a", OWNER_PASSWORD)
+        member = _login(client, "member", MEMBER_PASSWORD)
+        owner = _login(client, "owner", OWNER_PASSWORD)
         unauth = client.get("/api/v1/catalog/family/manifest")
         manifest = client.get("/api/v1/catalog/family/manifest", headers=_auth(member))
         articles = client.get("/api/v1/catalog/family/articles-2026.json", headers=_auth(member))
@@ -323,15 +323,15 @@ async def test_catalog_article_image_and_private_isolation(settings, token_store
 async def test_protected_media_requires_login_and_hides_private_images(settings, token_store):
     graph = FakeFamilyGraph()
     _seed_users(graph)
-    _put_image(graph, visibility="family", owner=OWNER_ID, slug="family-gate", handle="member-a")
+    _put_image(graph, visibility="family", owner=OWNER_ID, slug="family-gate", handle="owner")
     _put_image(graph, visibility="private", owner=MEMBER_ID, slug="member-photo", handle="member")
     await _archive(settings, token_store, graph)
     family_id = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])["items"][0]["id"]
     private_id = json.loads(graph.files[f"{ROOT}/Catalog/private/{MEMBER_ID}/images-2026.json"])["items"][0]["id"]
 
     with _client(settings, token_store, graph) as client:
-        member = _login(client, "member", MOM_PASSWORD)
-        owner = _login(client, "member-a", OWNER_PASSWORD)
+        member = _login(client, "member", MEMBER_PASSWORD)
+        owner = _login(client, "owner", OWNER_PASSWORD)
         unauth = client.get(f"/api/v1/media/{family_id}/thumb")
         thumb = client.get(f"/api/v1/media/{family_id}/thumb", headers=_auth(member))
         display = client.get(f"/api/v1/media/{family_id}/display", headers=_auth(member))
@@ -352,7 +352,7 @@ async def test_protected_media_requires_login_and_hides_private_images(settings,
 async def test_likes_comments_roles_and_idempotency(settings, token_store):
     graph = FakeFamilyGraph()
     _seed_users(graph)
-    _put_image(graph, visibility="family", owner=OWNER_ID, slug="family-gate", handle="member-a")
+    _put_image(graph, visibility="family", owner=OWNER_ID, slug="family-gate", handle="owner")
     await _archive(settings, token_store, graph)
     image_id = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])["items"][0]["id"]
     like_op = new_id("op")
@@ -362,8 +362,8 @@ async def test_likes_comments_roles_and_idempotency(settings, token_store):
     reply_id = new_id("cmt")
 
     with _client(settings, token_store, graph) as client:
-        member = _login(client, "member", MOM_PASSWORD)
-        admin = _login(client, "admin", DAD_PASSWORD)
+        member = _login(client, "member", MEMBER_PASSWORD)
+        admin = _login(client, "adminuser", ADMIN_PASSWORD)
         guest = _login(client, "guest", GUEST_PASSWORD)
         like = client.put(
             f"/api/v1/interactions/image/{image_id}/like",
@@ -392,7 +392,7 @@ async def test_likes_comments_roles_and_idempotency(settings, token_store):
             headers={**_auth(member), "Idempotency-Key": new_id("op")},
             json={"body": "石階的引導線很漂亮，可以當作構圖範例。"},
         )
-        dad_edit = client.patch(
+        admin_edit = client.patch(
             f"/api/v1/interactions/image/{image_id}/comments/{comment_id}",
             headers={**_auth(admin), "Idempotency-Key": new_id("op")},
             json={"body": "不該成功"},
@@ -416,7 +416,7 @@ async def test_likes_comments_roles_and_idempotency(settings, token_store):
     assert reply.status_code == 200
     assert guest_like.status_code == 403
     assert edited.status_code == 200
-    assert dad_edit.status_code == 403
+    assert admin_edit.status_code == 403
     assert deleted.status_code == 200
     deleted_comment = next(row for row in deleted.json()["comments"] if row["id"] == comment_id)
     assert deleted_comment["deletedAt"]
@@ -430,7 +430,7 @@ def test_ingest_mode_hides_family_login(settings, token_store):
     graph = FakeFamilyGraph()
     cfg = settings.model_copy(update={"app_mode": "ingest"})
     with _client(cfg, token_store, graph) as client:
-        assert client.post("/api/v1/auth/login", json={"username": "member", "password": MOM_PASSWORD}).status_code == 404
+        assert client.post("/api/v1/auth/login", json={"username": "member", "password": MEMBER_PASSWORD}).status_code == 404
         assert client.get("/health").status_code == 200
 
 

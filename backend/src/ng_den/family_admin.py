@@ -2,7 +2,7 @@
 
 Usage (from ``backend/``)::
 
-    uv run family-admin create-user --username member --display-name 成員乙 --role member
+    uv run family-admin create-user --username member --display-name Member --role member
     uv run family-admin reset-password --username member
     uv run family-admin set-role --username admin --role admin
     uv run family-admin disable --username guest
