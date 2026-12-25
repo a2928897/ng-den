@@ -8,7 +8,8 @@
 > 2. 新增「**接近原生 App 的流暢操作體驗**」設計規範與效能指標（8.4）
 > 3. UI 採用 **Angular Material 3 + Angular Aria**，並提供**主題色與明暗模式切換**（8.5、8.6）
 > 4. 新增「**圖片說明與互動（點讚、留言）資料模型**」，定義圖片、說明檔與互動紀錄的關聯方式（第六章）
-> 5. 互動功能**開放多位家庭成員使用**：新增成員與角色權限模型（6.8）、成員登入與 OneDrive 存取分離的身分驗證設計（9.2），個人資料（偏好、書籤、閱讀進度）改為每位成員各自一份
+> 5. 互動功能**開放多位家庭成員使用**：新增成員與角色權限模型（6.8）；家人使用**擁有者開通的帳號密碼**登入，不需要 Microsoft／Google 帳號，只有 Backend 以擁有者的 Microsoft 帳號存取 OneDrive（9.2）；個人資料（偏好、書籤、閱讀進度）改為每位成員各自一份
+> 6. 不做推播通知，App 以**定期輪詢**取得其他成員的新留言與按讚（6.7）
 
 ## 核心定位
 
@@ -77,7 +78,7 @@ AI 的職責是**產生內容**，不是在閱讀時進行 RAG 問答（此界�
 | Unit Test | Vitest（Angular CLI 預設） | 前端單元測試 | 已決定 |
 | E2E Test | Playwright | 端對端與效能回歸測試 | 已決定 |
 | Authentication（OneDrive） | Microsoft OAuth 2.0（擁有者） | Backend 存取 OneDrive | 待 PoC |
-| Authentication（成員） | Microsoft Entra ID + MSAL Browser | 家庭成員登入 App | 待 PoC |
+| Authentication（成員） | 自建帳號密碼（Argon2id 雜湊）+ JWT | 家庭成員登入 App | 已決定 |
 
 > 版本基準：撰寫時 npm 最新穩定版為 `@angular/core` 22.3.4、`@angular/material`／`@angular/cdk`／`@angular/aria` 22.3.5、`@angular/cli` 22.3.2。專案建立時以當下最新穩定版為準，之後跟隨 `ng update` 每半年升級一次主版本。
 
@@ -210,6 +211,7 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 │           └── img_01JFX7….json              ← 單一內容的點讚與留言
 │
 └── /System
+    ├── credentials.json                       ← 成員密碼雜湊（僅 Backend 讀寫）
     ├── ingestion-state.json
     ├── delta-token.json
     └── sync-history.json
@@ -505,13 +507,18 @@ AI Agent 在 `/Inbox` 以 `{slug}.meta.json` 提交，Backend 驗證並補上系
 | `POST` | `/api/v1/interactions/{targetType}/{targetId}/comments` | 新增留言；Body 含前端產生的 `id` |
 | `PATCH` | `/api/v1/interactions/{targetType}/{targetId}/comments/{commentId}` | 編輯留言 |
 | `DELETE` | `/api/v1/interactions/{targetType}/{targetId}/comments/{commentId}` | 軟刪除留言 |
+| `POST` | `/api/v1/auth/login` | 帳號密碼登入，回傳 Access Token 與 Refresh Token |
+| `POST` | `/api/v1/auth/refresh` | 以 Refresh Token 換新的 Access Token |
+| `POST` | `/api/v1/auth/logout` | 登出（使該裝置的 Refresh Token 失效） |
+| `PUT` | `/api/v1/me/password` | 修改自己的密碼（需輸入舊密碼） |
 | `GET` | `/api/v1/me` | 目前登入成員的資料與角色 |
+| `PATCH` | `/api/v1/me` | 修改自己的顯示名稱與頭像色 |
 | `GET` | `/api/v1/members` | 成員公開資料（名稱、頭像色），供留言顯示 |
-| `POST` | `/api/v1/members/invitations` | 建立邀請（擁有者／管理員） |
-| `POST` | `/api/v1/members/invitations/{code}/accept` | 受邀者登入後接受邀請 |
-| `PATCH` | `/api/v1/members/{userId}` | 修改角色或停用成員（擁有者／管理員）；成員可修改自己的名稱與頭像 |
 
-- 所有請求帶 `Authorization: Bearer {access token}`（見 9.2），Backend 驗證後解析為 `userId`，**前端送來的 `userId`／`authorId` 一律不採信**
+成員開通、重設密碼、修改角色、停用等管理功能，第一版以 Backend 命令列工具執行（見 6.8），之後的管理後台頁面再提供對應的 `/api/v1/admin/members` API。
+
+- 除登入、更新 Token 與健康檢查外，所有請求帶 `Authorization: Bearer {access token}`（見 9.2），Backend 驗證後解析為 `userId`，**前端送來的 `userId`／`authorId` 一律不採信**
+- 互動摘要與互動檔的 `GET` 支援 `ETag`／`If-None-Match`，資料未變時回應 `304`，供輪詢使用
 - 所有寫入請求帶 `Idempotency-Key: {opId}` 標頭；回應包含最新 `revision`，前端以此更新本地狀態
 - 權限不足回應 `403`，前端回滾樂觀更新；每位成員有寫入頻率限制（例如每分鐘 30 次），超過回應 `429`
 
@@ -535,6 +542,22 @@ AI Agent 在 `/Inbox` 以 `{slug}.meta.json` 提交，Backend 驗證並補上系
 - **IndexedDB 依成員分區**（資料庫名稱含 `userId`）：同一台裝置（例如家中共用平板）切換成員時，不會看到或送出別人的 Outbox 與個人資料；登出時先嘗試送出 Outbox，無法送出則提示使用者
 - 背景重新整理互動資料時，其他成員的新留言以局部更新插入，並顯示「有 N 則新留言」提示，不打斷正在輸入的留言
 
+#### 定期輪詢（取代推播通知）
+
+不做推播通知。其他成員的新留言與按讚，由 App 定期查詢取得：
+
+| 情境 | 查詢對象 | 頻率 |
+|---|---|---|
+| App 在前景、瀏覽清單或網格 | 年度互動摘要 | 每 60 秒 |
+| App 在前景、停留在圖片詳情頁 | 該圖片的互動檔 | 每 20 秒 |
+| App 切到背景或畫面隱藏（`visibilitychange`） | — | 暫停 |
+| App 回到前景、網路恢復、手動下拉重新整理 | 目前畫面的資料 | 立即查詢一次 |
+
+- 每次查詢帶上次的 `ETag`（`If-None-Match`），沒有變更時 Backend 回應 `304`，幾乎不耗流量
+- 連續多次查詢失敗時拉長間隔（指數退避，上限 5 分鐘），恢復後回到正常頻率
+- 「新留言」標記在本機計算：每位成員在 IndexedDB 記錄每張圖片的「最後查看時間」，與摘要的 `lastCommentAt` 比較；有比自己最後查看時間更新的他人留言，就在網格縮圖上顯示小圓點
+- Backend 可在 Cloud Run 執行個體記憶體中短暫快取摘要（例如 10 秒），減少輪詢對 Graph API 的請求；這只是快取，不是永久狀態
+
 ### 6.8 成員與權限
 
 #### 成員名單（`/UserData/members.json`）
@@ -548,33 +571,47 @@ AI Agent 在 `/Inbox` 以 `{slug}.meta.json` 提交，Backend 驗證並補上系
       "userId": "usr_01JFZ3OWNER…",
       "displayName": "阿宏",
       "avatarColor": "#3b6ea5",
+      "username": "ahong",
       "role": "owner",
       "status": "active",
-      "identities": [
-        { "provider": "microsoft", "issuer": "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0", "subject": "…" }
-      ],
       "createdAt": "2026-12-25T10:00:00+08:00"
     },
     {
       "userId": "usr_01JFZ4MOM…",
       "displayName": "媽媽",
       "avatarColor": "#a5523b",
+      "username": "mom",
       "role": "member",
       "status": "active",
-      "identities": [
-        { "provider": "microsoft", "issuer": "…", "subject": "…" }
-      ],
       "createdAt": "2026-12-25T10:30:00+08:00"
     }
-  ],
-  "invitations": [
-    { "code": "…（雜湊後保存）", "role": "member", "createdBy": "usr_01JFZ3OWNER…", "expiresAt": "2027-01-01T00:00:00+08:00", "usedBy": null }
   ]
 }
 ```
 
-- `userId` 是平台自己的成員 ID，與登入服務的帳號 ID（`subject`）分離；一位成員可綁定多個登入身分，換帳號不會遺失留言
-- 不保存密碼；不保存 Email 以外的個資（Email 選填，僅用於辨識）
+#### 登入憑證（`/System/credentials.json`，僅 Backend 讀寫）
+
+```json
+{
+  "schemaVersion": 1,
+  "revision": 9,
+  "credentials": {
+    "usr_01JFZ4MOM…": {
+      "passwordHash": "$argon2id$v=19$m=19456,t=2,p=1$…",
+      "mustChangePassword": true,
+      "passwordChangedAt": "2026-12-25T10:30:00+08:00",
+      "tokenVersion": 1,
+      "failedLoginCount": 0,
+      "lockedUntil": null
+    }
+  }
+}
+```
+
+- `userId` 是平台自己的成員 ID；`username`（登入帳號）可修改，不影響留言歸屬
+- 成員公開資料與密碼雜湊**分檔存放**：`members.json` 可經 API 提供給前端顯示，`credentials.json` 永遠不經任何 API 回傳
+- 不保存明碼密碼；不收集 Email、電話等個資
+- `tokenVersion` 用於強制登出：重設密碼或停用成員時加一，該成員所有裝置的 Token 立即失效
 - 停用成員（`status: disabled`）後無法登入，但保留其留言與按讚紀錄
 
 #### 角色權限
@@ -587,19 +624,33 @@ AI Agent 在 `/Inbox` 以 `{slug}.meta.json` 提交，Backend 驗證並補上系
 | 編輯自己的留言 | ✓ | ✓ | ✓ | — |
 | 刪除自己的留言 | ✓ | ✓ | ✓ | — |
 | 刪除他人的留言（管理） | ✓ | ✓ | — | — |
-| 邀請成員、修改角色、停用成員 | ✓ | ✓（不可變更 owner） | — | — |
+| 修改自己的密碼、顯示名稱、頭像色 | ✓ | ✓ | ✓ | ✓ |
+| 開通成員、重設密碼、修改角色、停用成員 | ✓ | ✓（不可變更 owner；第一版僅命令列） | — | — |
 | 修改圖片說明、管理內容 | ✓ | — | — | — |
 | 系統設定、OneDrive 授權 | ✓ | — | — | — |
 
 - 權限檢查**只在 Backend 執行**；前端依角色隱藏按鈕只是體驗優化，不是安全機制
-- owner 只有一位，即 OneDrive 擁有者
+- owner 只有一位，即 OneDrive 擁有者；owner 登入 App 同樣使用平台帳號密碼，與其 Microsoft 帳號無關
 
-#### 邀請流程
+#### 帳號開通流程（第一版：命令列工具）
 
-1. owner／admin 在 App 的「成員管理」建立邀請，取得一次性邀請連結（7 天內有效）
-2. 透過 LINE 或其他管道傳給家人
-3. 家人開啟連結 → 以自己的帳號登入（見 9.2）→ 設定顯示名稱 → 成為成員
-4. 未受邀的帳號即使登入成功，Backend 也拒絕存取（`403`），畫面顯示「請向家人索取邀請連結」
+不開放自行註冊。第一版由 owner 在自己的電腦執行 Backend 附帶的命令列工具管理帳號，工具透過 Microsoft Graph 直接讀寫 `members.json` 與 `credentials.json`：
+
+```bash
+uv run family-admin create-user --username mom --display-name 媽媽 --role member
+#   → 產生一組隨機初始密碼並顯示一次
+uv run family-admin reset-password --username mom
+uv run family-admin set-role --username dad --role admin
+uv run family-admin disable --username guest
+uv run family-admin list
+```
+
+1. owner 執行 `create-user`，取得隨機初始密碼
+2. 透過 LINE 或當面把帳號與初始密碼交給家人
+3. 家人第一次登入時，App 強制要求設定新密碼（`mustChangePassword`）
+4. 忘記密碼時由 owner 執行 `reset-password`，再次產生初始密碼；舊的登入狀態全部失效
+
+之後的管理後台頁面（Members 模組）提供相同功能的畫面版本，底層邏輯共用 Member Service。
 
 ---
 
@@ -617,8 +668,8 @@ AI Agent 在 `/Inbox` 以 `{slug}.meta.json` 提交，Backend 驗證並補上系
 | Library Service | 內容查詢與分類、圖片說明讀取 |
 | Media Service | 縮圖、顯示圖、尺寸、佔位色與 blurhash 產生；圖片存取 |
 | Interaction Service | 點讚、留言、互動摘要；冪等與衝突重試 |
-| Member Service | 成員名單、邀請、角色權限檢查 |
-| Auth Service | 擁有者 OneDrive 授權（Graph Token 管理）；成員登入 Token 驗證 |
+| Member Service | 成員名單、帳號開通、角色權限檢查；同時供命令列工具與未來管理後台使用 |
+| Auth Service | 擁有者 OneDrive 授權（Graph Token 管理）；成員帳號密碼驗證、JWT 簽發與驗證、登入失敗鎖定 |
 | System Service | 健康檢查、錯誤紀錄 |
 
 所有模組放在同一個 FastAPI 專案，兼顧架構邊界，也無需維護多個 Cloud Run 部署。
@@ -664,8 +715,8 @@ OneDrive Adapter 需封裝讀寫、資料夾列舉、Delta Query、上傳工作�
 | Collections | 收藏與個人分類 |
 | Reading History | 閱讀進度 |
 | Settings | 主題色、明暗模式、字體大小、快取管理、個人資料（名稱、頭像色） |
-| Auth | 登入、登出、接受邀請、切換成員 |
-| Members | 成員清單、邀請、角色管理（owner／admin） |
+| Auth | 登入、登出、首次登入改密碼、修改密碼、切換成員 |
+| Members（後續） | 管理後台：成員清單、開通、重設密碼、角色管理（owner／admin）；第一版以命令列工具代替 |
 
 建議的程式碼結構（依功能分資料夾，每個功能自帶路由、元件與狀態服務）：
 
@@ -679,7 +730,7 @@ src/app
 │   ├── gallery/     # gallery-grid、image-detail、image-description、interaction-bar、comment-list
 │   ├── tags/
 │   ├── search/
-│   ├── auth/        # login、accept-invitation
+│   ├── auth/        # login、change-password
 │   ├── members/
 │   └── settings/
 ├── app.routes.ts
@@ -874,9 +925,9 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 | 層次 | 誰 | 目的 | 機制 |
 |---|---|---|---|
 | OneDrive 存取 | 只有擁有者，一次性授權 | Backend 讀寫 OneDrive | OAuth 2.0 Authorization Code Flow + Delegated Permissions，Refresh Token 保存於 Secret Manager |
-| 成員登入 | 每位家庭成員 | 證明「你是誰」，Backend 據此判斷權限 | 成員以自己的帳號登入 App，取得呼叫 Backend API 的 Access Token |
+| 成員登入 | 每位家庭成員（含擁有者本人） | 證明「你是誰」，Backend 據此判斷權限 | 擁有者開通的平台帳號密碼，Backend 簽發 JWT |
 
-家人登入**只代表身分，不授予任何 OneDrive 權限**。家人的帳號不需要、也不會取得擁有者 OneDrive 的存取權。
+**只有 Backend 會登入 Microsoft**。家人不需要 Microsoft 或 Google 帳號，平台帳號也不授予任何 OneDrive 權限。
 
 ### 9.1 擁有者 OneDrive 授權
 
@@ -888,22 +939,38 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 6. Cloud Run 以 Delta API 偵測 OneDrive 變更，完成索引、縮圖與 Catalog 更新
 7. Backend 代表各成員讀取內容、寫入互動，一律使用擁有者的 Graph Token
 
-### 9.2 成員登入
+### 9.2 成員登入：平台自建帳號密碼
 
-建議方向：**Microsoft Entra ID 應用程式註冊（支援個人 Microsoft 帳號）+ MSAL Browser（Authorization Code Flow with PKCE）**
+**登入流程**
 
-1. 成員在 App 點「登入」，以自己的 Microsoft 個人帳號（Outlook、Hotmail、Xbox 等）登入
-2. 前端取得**呼叫本平台 Backend 專用**的 Access Token（自訂 API scope，例如 `api://…/access_as_member`），不是 Graph Token
-3. 每個 API 請求帶 `Authorization: Bearer {token}`
-4. Backend 驗證 Token 簽章、`iss`、`aud`、過期時間，以 `iss` + `sub` 在 `members.json` 找到對應的 `userId`
-5. 找不到成員或已停用 → `403`；找到 → 依角色檢查權限後執行
-6. Token 由 MSAL 自動靜默更新；PWA 長時間未開啟時重新登入
+1. 成員在 App 輸入帳號與密碼，呼叫 `POST /api/v1/auth/login`
+2. Backend 讀取 `credentials.json`，以 Argon2id 驗證密碼
+3. 驗證成功後簽發兩個 Token：
+   - **Access Token**：JWT，有效 15 分鐘，內容為 `sub`（userId）、`role`、`tokenVersion`
+   - **Refresh Token**：JWT，有效 30 天，用於換發新的 Access Token
+4. 若 `mustChangePassword` 為真，App 先導向「設定新密碼」畫面，完成前不能使用其他功能
+5. 之後每個 API 請求帶 `Authorization: Bearer {access token}`；Backend 驗證簽章與過期時間，並確認 `tokenVersion` 與成員目前狀態一致
+6. Access Token 過期時，前端以 Refresh Token 自動換發，使用者無感；Refresh Token 過期（30 天未開啟 App）才需要重新登入
 
-設計考量：
-- 選擇 Microsoft 帳號是因為擁有者已在使用 Microsoft 生態系，可共用同一個應用程式註冊；家人沒有 Microsoft 帳號時可免費申請
-- 若之後需要支援 Google 帳號，Backend 只需多接受一個 `issuer`，`members.json` 的 `identities` 已預留多身分設計
-- 前端 Token 只存在 MSAL 的瀏覽器快取，不寫入 OneDrive、不寫入 IndexedDB 的共用區
-- GitHub Pages（`*.github.io`）與 Cloud Run（`*.run.app`）不同網域，因此使用 Bearer Token 而非 Cookie，避免第三方 Cookie 被瀏覽器封鎖
+**安全措施**
+
+| 項目 | 做法 |
+|---|---|
+| 密碼保存 | Argon2id 雜湊（Python `argon2-cffi`），每筆獨立 salt；不保存明碼 |
+| 密碼規則 | 至少 8 字元；拒絕與帳號相同、過於常見的密碼；不強制定期更換 |
+| 暴力破解 | 同一帳號連續失敗 5 次鎖定 15 分鐘；同一 IP 每分鐘最多 10 次登入嘗試 |
+| 錯誤訊息 | 一律回應「帳號或密碼錯誤」，不透露帳號是否存在 |
+| JWT 簽章金鑰 | 存放於 Google Secret Manager，Cloud Run 啟動時讀取；不寫入程式碼或 OneDrive |
+| 強制登出 | 重設密碼、停用成員、成員自己改密碼時 `tokenVersion` 加一，所有裝置的 Token 立即失效 |
+| 傳輸 | 全程 HTTPS；登入請求不記錄密碼到任何日誌 |
+| 前端 Token 保存 | Access Token 只放記憶體；Refresh Token 放 IndexedDB（依成員分區）；搭配嚴格的 Content Security Policy 降低 XSS 風險 |
+
+**設計考量**
+
+- GitHub Pages（`*.github.io`）與 Cloud Run（`*.run.app`）不同網域，HttpOnly Cookie 會被瀏覽器視為第三方 Cookie 而封鎖，因此使用 Bearer Token。若日後兩者改用同一個自訂網域（例如 `app.example.com` 與 `api.example.com`），可把 Refresh Token 改放 HttpOnly Cookie 以進一步降低 XSS 風險
+- `tokenVersion` 檢查需要讀取成員狀態；Backend 可在執行個體記憶體快取 `members.json` 與 `credentials.json` 的 `tokenVersion`（例如 60 秒），避免每個請求都呼叫 Graph
+- 帳號數量在十人以內，以 OneDrive JSON 保存帳號完全足夠，不需要額外的資料庫或身分驗證服務
+- 不做「忘記密碼」寄信功能，改由 owner 重設，省去郵件服務
 
 ### 9.3 受保護的圖片載入
 
@@ -921,7 +988,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 | 項目 | 重要性 |
 |---|---|
 | 擁有者個人 Microsoft Account 授權 | P0 |
-| 家庭成員以個人 Microsoft 帳號登入、Backend 驗證 Token | P0 |
+| 成員帳號密碼登入、JWT 簽發與自動換發、`tokenVersion` 強制登出 | P0 |
 | Microsoft Graph 讀寫 OneDrive | P0 |
 | Refresh Token 更新 | P0 |
 | Cloud Run 無人值守偵測 OneDrive 變更並更新 Catalog | P0 |
@@ -936,7 +1003,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 | Delta Query 與 eTag 條件寫入 | P1 |
 
 特別注意：
-- 不應將 Graph Token 或 AI API Key 放在 Angular 前端；前端只持有成員登入用的 API Token
+- 不應將 Graph Token、JWT 簽章金鑰或 AI API Key 放在 Angular 前端；前端只持有成員自己的 Access／Refresh Token
 - 除健康檢查外，所有 API（含 Catalog 與圖片）都需要成員登入
 - Cloud Run 容器本地檔案不能當成永久狀態儲存
 - 必須為 Token 失效設計恢復機制
@@ -1042,7 +1109,7 @@ AGENTS.md
 - `ADR-005-material-and-aria.md`：Material 與 Aria 的分工原則
 - `ADR-006-interaction-storage.md`：互動資料依內容分檔、與 Catalog 分離的決策
 - `ADR-007-local-first-outbox.md`：樂觀更新與離線寫入佇列的決策
-- `ADR-008-family-members-auth.md`：成員登入與 OneDrive 授權分離、角色權限與邀請制的決策
+- `ADR-008-family-members-auth.md`：成員使用平台自建帳號密碼、與 OneDrive 授權分離、角色權限與 owner 開通制的決策，以及不採用第三方登入的理由
 
 目的是讓 Grok 修改功能時理解既定架構，不會每次重新發明設計。上述 `/docs` 與 ADR 屬於應用程式工程文件，存放於 GitHub 原始碼庫；正式內容與 Catalog 存放於 OneDrive。
 
@@ -1052,7 +1119,8 @@ TypeScript Strict Mode、ESLint（angular-eslint）、Python Type Checking、Vit
 
 - 同步流程尤需測試重複執行、部分失敗、刪除、ETag 衝突，以及 OneDrive 與 Catalog 對帳
 - 互動流程需測試：離線點讚後上線同步、重複送出同一 `opId`、多位成員同時留言、不可重試錯誤時的回滾
-- 權限需測試：每個 API 依角色矩陣（6.8）逐一驗證允許與拒絕、偽造 `authorId` 無效、停用成員與未受邀帳號被拒、同裝置切換成員時資料不外洩
+- 權限需測試：每個 API 依角色矩陣（6.8）逐一驗證允許與拒絕、偽造 `authorId` 無效、停用成員被拒、重設密碼後舊 Token 失效、登入失敗鎖定、任何 API 回應都不含密碼雜湊、同裝置切換成員時資料不外洩
+- 輪詢需測試：`304` 未變更、背景暫停、回到前景立即查詢、失敗退避
 - 無障礙：Playwright 搭配 axe-core 自動檢查主要頁面，每組主題色都要檢查色彩對比
 - 效能：CI 執行 Lighthouse（行動裝置模式），LCP、CLS、INP 與 bundle budgets 未達標即失敗
 
@@ -1083,10 +1151,11 @@ TypeScript Strict Mode、ESLint（angular-eslint）、Python Type Checking、Vit
 
 | Phase | 目標 | 主要交付 |
 |---|---|---|
-| 0. Architecture & PoC | 驗證核心技術可行性 | Graph OAuth、成員登入與 Token 驗證、Cloud Run、OneDrive 讀寫、Agent 直接寫入、Delta Query、受保護圖片的傳遞與快取方式 |
+| 0. Architecture & PoC | 驗證核心技術可行性 | Graph OAuth、Cloud Run、OneDrive 讀寫、Agent 直接寫入、Delta Query、受保護圖片的傳遞與快取方式 |
 | 1. Content Pipeline | 建立可靠的內容歸檔流程 | OneDrive 直接寫入、圖片說明 sidecar 驗證、Content ID、衍生圖、Catalog |
-| 2. Reader MVP | 建立可用的電子書閱讀器 | Angular 22 專案骨架、MCP 與 AGENTS.md、主題切換、Markdown、Gallery、圖片詳情與說明 |
-| 3. Family Interaction & Knowledge | 家庭互動與知識管理 | 成員邀請與角色、點讚、留言與回覆、Outbox 離線佇列、Tag、搜尋、收藏、閱讀紀錄 |
+| 2. Reader MVP | 建立可用的電子書閱讀器 | Angular 22 專案骨架、MCP 與 AGENTS.md、成員帳號密碼登入與 `family-admin` 命令列工具、主題切換、Markdown、Gallery、圖片詳情與說明 |
+| 3. Family Interaction & Knowledge | 家庭互動與知識管理 | 角色權限、點讚、留言與回覆、Outbox 離線佇列、定期輪詢與新留言標記、Tag、搜尋、收藏、閱讀紀錄 |
+| 3.5 Admin Page | 帳號管理畫面化 | Members 管理後台頁面（取代命令列工具的日常操作） |
 | 4. Experience & Operations | 完善長期使用體驗 | 轉場與手勢打磨、效能指標達標、監控、備份 |
 
 Phase 0 最重要：若個人 OneDrive 的授權與無人值守同步無法達到需求，或 Meta Muse／Grok Bot 無法穩定寫入指定資料夾，就需調整存取策略。不建議在確認前投入大量時間開發完整前端。
@@ -1110,8 +1179,10 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - UI 採用 Angular Material 3 + Angular Aria，支援主題色與明暗模式切換
 - 流暢操作體驗是前端第一優先非功能需求，採 Local-first 設計
 - 圖片、說明、互動紀錄以 Content ID 關聯；互動資料依內容分檔，與 Catalog 分離
-- 點讚與留言開放多位家庭成員使用，採邀請制與 owner／admin／member／viewer 角色權限
-- 成員登入與 OneDrive 授權分離：家人只證明身分，OneDrive 一律由 Backend 以擁有者授權存取
+- 點讚與留言開放多位家庭成員使用，採 owner 開通制與 owner／admin／member／viewer 角色權限
+- 家人使用 owner 開通的平台帳號密碼登入，不使用 Microsoft／Google 等第三方登入；只有 Backend 以 owner 的 Microsoft 帳號存取 OneDrive
+- 帳號管理第一版使用命令列工具，管理後台頁面列為後續功能
+- 不做推播通知，以定期輪詢取得新留言與按讚
 - 偏好設定、書籤、閱讀進度為每位成員各自一份
 - 閱讀器提供 Tag、標題與關鍵字搜尋
 - 不需要 RAG
@@ -1121,7 +1192,6 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - Angular PWA 在 GitHub Pages 上的部署與深層連結
 - FastAPI + Cloud Run
 - Microsoft Graph OAuth
-- 成員以 Microsoft 個人帳號經 Entra ID 應用程式註冊登入
 - OneDrive Delta Query
 - IndexedDB 離線快取與 Outbox 寫入佇列
 - 圖片傳遞方式（代理或轉址）與 Service Worker 快取
@@ -1139,11 +1209,10 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 9. OneDrive 內容與 Catalog 的對帳及重建流程
 10. 備份與災難恢復策略
 11. 最低限度的監控與告警
-12. 是否支援 Microsoft 以外的登入方式（例如 Google 帳號，給沒有 Microsoft 帳號的家人）
-13. 新留言與回覆的通知方式：App 內未讀標記，或加上 Web Push 推播（iOS 需加入主畫面才支援）
-14. 圖片說明是否允許在 App 內編輯（目前規劃僅 owner；影響 `meta.json` 寫入權限與版本紀錄）
-15. 預設主題色清單與品牌色
-16. 成員資料的保留政策：成員停用或退出後，其留言保留、匿名化或刪除
+12. 圖片說明是否允許在 App 內編輯（目前規劃僅 owner；影響 `meta.json` 寫入權限與版本紀錄）
+13. 預設主題色清單與品牌色
+14. 成員資料的保留政策：成員停用或退出後，其留言保留、匿名化或刪除
+15. 是否為前後端申請同一個自訂網域（可讓 Refresh Token 改用 HttpOnly Cookie，安全性更好）
 
 ---
 
@@ -1155,7 +1224,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - **Catalog-Driven**：以分割式 JSON 索引管理內容，而非傳統資料庫服務
 - **Local-first PWA**：以 Angular 22 + Material 3 + Aria 提供接近原生 App 的流暢、無障礙、可換主題的跨裝置體驗
 - **Content-ID Centric**：圖片、說明、互動紀錄以單一穩定 Content ID 關聯，各自獨立演進
-- **Family-shared**：家庭成員以邀請制加入，依角色共同點讚、留言；身分與 OneDrive 存取權完全分離
+- **Family-shared**：家庭成員使用 owner 開通的帳號密碼，依角色共同點讚、留言；只有 Backend 接觸 Microsoft，成員身分與 OneDrive 存取權完全分離
 - **Modular Backend**：以單一 FastAPI Backend 管理 OneDrive 變更偵測、索引、Catalog、互動與內容服務
 - **GitHub for Engineering**：GitHub 負責原始碼、Pages 與 CI；Angular CLI MCP Server 確保 AI 產生的程式碼符合最新最佳實踐
 
