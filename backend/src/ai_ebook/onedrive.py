@@ -18,6 +18,7 @@ import secrets
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Protocol
 from urllib.parse import quote
 
 import httpx
@@ -76,8 +77,19 @@ class DriveItem:
         }
 
 
+class TokenStore(Protocol):
+    """Persistence interface for the owner's OneDrive refresh token."""
+
+    def load_refresh_token(self) -> str | None: ...
+    def save_refresh_token(self, refresh_token: str) -> None: ...
+    def clear(self) -> None: ...
+
+    @property
+    def has_token(self) -> bool: ...
+
+
 class FileTokenStore:
-    """Persists the refresh token to a local JSON file (PoC only)."""
+    """Persists the refresh token to a local JSON file (local dev only)."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -104,10 +116,91 @@ class FileTokenStore:
         return self.load_refresh_token() is not None
 
 
+class SecretManagerTokenStore:
+    """Persists the refresh token in Google Cloud Secret Manager.
+
+    Each ``save_refresh_token`` call adds a new secret version so rotated
+    Microsoft refresh tokens survive Cloud Run restarts and redeploys.
+    The Cloud Run service account needs:
+    - ``roles/secretmanager.secretAccessor`` (read ``versions/latest``)
+    - ``roles/secretmanager.secretVersionAdder`` (write new version on rotation)
+    """
+
+    def __init__(
+        self,
+        project_id: str,
+        secret_id: str,
+        *,
+        client: Any | None = None,
+    ) -> None:
+        if not project_id:
+            raise ValueError("GCP_PROJECT_ID must be set when ONEDRIVE_TOKEN_STORE=secret_manager")
+        if not secret_id:
+            raise ValueError("GCP_REFRESH_TOKEN_SECRET_ID must be set")
+        self.project_id = project_id
+        self.secret_id = secret_id
+        self._client = client
+
+    @property
+    def _sm_client(self) -> Any:
+        if self._client is None:
+            from google.cloud import secretmanager
+
+            self._client = secretmanager.SecretManagerServiceClient()
+        return self._client
+
+    @property
+    def secret_parent(self) -> str:
+        return f"projects/{self.project_id}/secrets/{self.secret_id}"
+
+    @property
+    def latest_version_name(self) -> str:
+        return f"{self.secret_parent}/versions/latest"
+
+    def load_refresh_token(self) -> str | None:
+        from google.api_core.exceptions import NotFound
+
+        try:
+            response = self._sm_client.access_secret_version(
+                request={"name": self.latest_version_name}
+            )
+        except NotFound:
+            return None
+        raw = response.payload.data.decode("utf-8").strip()
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            # Also accept a raw refresh-token string seeded manually in Secret Manager.
+            return raw
+        if isinstance(data, dict):
+            token = data.get("refresh_token")
+            return token if isinstance(token, str) and token else None
+        return None
+
+    def save_refresh_token(self, refresh_token: str) -> None:
+        payload = json.dumps({"refresh_token": refresh_token}).encode("utf-8")
+        self._sm_client.add_secret_version(
+            request={"parent": self.secret_parent, "payload": {"data": payload}}
+        )
+
+    def clear(self) -> None:
+        # Secret Manager rejects empty payloads; write an explicit null marker.
+        payload = json.dumps({"refresh_token": None}).encode("utf-8")
+        self._sm_client.add_secret_version(
+            request={"parent": self.secret_parent, "payload": {"data": payload}}
+        )
+
+    @property
+    def has_token(self) -> bool:
+        return self.load_refresh_token() is not None
+
+
 class MicrosoftAuthService:
     """Owner-only OAuth 2.0 authorization-code flow against Entra ID."""
 
-    def __init__(self, settings, token_store: FileTokenStore, http_client: httpx.AsyncClient) -> None:
+    def __init__(self, settings, token_store: TokenStore, http_client: httpx.AsyncClient) -> None:
         self.settings = settings
         self.token_store = token_store
         self.http = http_client
