@@ -27,14 +27,14 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ai_ebook.agents import (
+from ng_den.agents import (
     SOURCE_PREFIX,
     AgentRecord,
     CachedAgentRegistry,
     verify_agent_key,
 )
-from ai_ebook.config import Settings
-from ai_ebook.ingest_validation import (
+from ng_den.config import Settings
+from ng_den.ingest_validation import (
     ArticleMeta,
     ImageMeta,
     SubmissionError,
@@ -43,9 +43,9 @@ from ai_ebook.ingest_validation import (
     validate_date,
     validate_slug,
 )
-from ai_ebook.onedrive import OneDriveAdapter, OneDriveError
+from ng_den.onedrive import OneDriveAdapter, OneDriveError
 
-audit_log = logging.getLogger("ai_ebook.ingest.audit")
+audit_log = logging.getLogger("ng_den.ingest.audit")
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 

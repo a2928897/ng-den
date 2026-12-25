@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     ms_scopes: str = "Files.ReadWrite offline_access User.Read"
 
     # OneDrive data root inside the owner's OneDrive
-    onedrive_root: str = "/AI-E-Book"
+    onedrive_root: str = "/ng-den"
 
     # Refresh token storage backend:
     # - "file": local PoC only (git-ignored JSON file)
@@ -50,7 +50,7 @@ class Settings(BaseSettings):
 
     @property
     def normalized_root(self) -> str:
-        root = self.onedrive_root or "/AI-E-Book"
+        root = self.onedrive_root or "/ng-den"
         if not root.startswith("/"):
             root = "/" + root
         return root.rstrip("/") or "/"

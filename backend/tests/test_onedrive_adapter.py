@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from ai_ebook.onedrive import (
+from ng_den.onedrive import (
     ConflictError,
     MicrosoftAuthService,
     OneDriveAdapter,
@@ -22,7 +22,7 @@ def _adapter(settings, fake_graph: FakeGraph, token_store) -> OneDriveAdapter:
 
 async def test_upload_sends_if_match_header(settings, fake_graph, token_store):
     adapter = _adapter(settings, fake_graph, token_store)
-    item = await adapter.upload_text("/AI-E-Book/_poc/hello.txt", "hello poc", if_match='"etag-1"')
+    item = await adapter.upload_text("/ng-den/_poc/hello.txt", "hello poc", if_match='"etag-1"')
     assert item.e_tag == '"etag-2"'
     put_requests = [r for r in fake_graph.seen if r.method == "PUT"]
     assert put_requests and put_requests[0].headers.get("if-match") == '"etag-1"'
@@ -31,19 +31,19 @@ async def test_upload_sends_if_match_header(settings, fake_graph, token_store):
 async def test_upload_with_stale_etag_raises_conflict(settings, fake_graph, token_store):
     adapter = _adapter(settings, fake_graph, token_store)
     with pytest.raises(ConflictError):
-        await adapter.upload_text("/AI-E-Book/_poc/hello.txt", "x", if_match='"stale"')
+        await adapter.upload_text("/ng-den/_poc/hello.txt", "x", if_match='"stale"')
 
 
 async def test_ensure_folder_returns_existing_without_create(settings, fake_graph, token_store):
     adapter = _adapter(settings, fake_graph, token_store)
-    item = await adapter.ensure_folder("/AI-E-Book/Inbox")
+    item = await adapter.ensure_folder("/ng-den/Inbox")
     assert item.is_folder is True
     assert not [r for r in fake_graph.seen if r.method == "POST" and "graph.microsoft.com" in str(r.url)]
 
 
 async def test_delta_parses_items_and_link(settings, fake_graph, token_store):
     adapter = _adapter(settings, fake_graph, token_store)
-    result = await adapter.delta("/AI-E-Book")
+    result = await adapter.delta("/ng-den")
     assert result["items"][0]["name"] == "hello.txt"
     assert result["deltaLink"].endswith("$deltatoken=abc")
 
@@ -88,7 +88,7 @@ async def test_download_follows_graph_redirect(settings, fake_graph, token_store
     )
     auth = MicrosoftAuthService(settings, token_store, client)
     adapter = OneDriveAdapter(auth, client)
-    content = await adapter.download_text("/AI-E-Book/_poc/poc-smoke-test.txt")
+    content = await adapter.download_text("/ng-den/_poc/poc-smoke-test.txt")
     assert content == "hello poc"
 
 

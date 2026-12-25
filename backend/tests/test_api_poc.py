@@ -6,9 +6,9 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi.testclient import TestClient
 
-from ai_ebook.config import Settings
-from ai_ebook.main import create_app
-from ai_ebook.onedrive import FileTokenStore
+from ng_den.config import Settings
+from ng_den.main import create_app
+from ng_den.onedrive import FileTokenStore
 from conftest import FakeGraph, make_http_client
 
 
@@ -21,7 +21,7 @@ def test_health(settings, fake_graph, token_store):
     with _client(settings, fake_graph, token_store) as client:
         response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "ai-e-book-backend", "mode": "full"}
+    assert response.json() == {"status": "ok", "service": "ng-den-backend", "mode": "full"}
 
 
 def test_login_url_points_at_microsoft_with_offline_access(settings, fake_graph, token_store):
@@ -46,7 +46,7 @@ def test_status_reports_not_authorized_without_token(settings, fake_graph, token
     assert body["configured"] is True
     assert body["connected"] is False
     assert body["reason"] == "not_authorized"
-    assert body["root"] == "/AI-E-Book"
+    assert body["root"] == "/ng-den"
 
 
 def test_status_connected_after_token_seeded(settings, fake_graph, token_store):
@@ -90,7 +90,7 @@ def test_poc_file_write_read_and_etag_conflict(settings, fake_graph, token_store
 
         read = client.get("/api/v1/onedrive/poc-file", params={"name": "hello.txt"})
         assert read.status_code == 200
-        assert read.json()["path"] == "/AI-E-Book/_poc/hello.txt"
+        assert read.json()["path"] == "/ng-den/_poc/hello.txt"
         assert read.json()["content"] == "hello poc"
 
 
