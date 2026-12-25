@@ -27,6 +27,8 @@ from ai_ebook.onedrive import (
     NotAuthorizedError,
     OneDriveAdapter,
     OneDriveError,
+    SecretManagerTokenStore,
+    TokenStore,
 )
 
 # Folders created under ONEDRIVE_ROOT by the ensure-structure PoC endpoint.
@@ -56,17 +58,26 @@ def _graph_error(exc: OneDriveError) -> HTTPException:
     return HTTPException(status_code=502, detail=exc.message)
 
 
+def build_token_store(settings: Settings) -> TokenStore:
+    if settings.onedrive_token_store == "secret_manager":
+        return SecretManagerTokenStore(
+            project_id=settings.gcp_project_id,
+            secret_id=settings.gcp_refresh_token_secret_id,
+        )
+    return FileTokenStore(settings.onedrive_token_file)
+
+
 def create_app(
     settings: Settings | None = None,
     *,
     http_client: httpx.AsyncClient | None = None,
-    token_store: FileTokenStore | None = None,
+    token_store: TokenStore | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     own_client = http_client is None
     client = http_client or httpx.AsyncClient(base_url=GRAPH_BASE_URL, timeout=60.0)
 
-    store = token_store or FileTokenStore(settings.onedrive_token_file)
+    store = token_store or build_token_store(settings)
     auth = MicrosoftAuthService(settings, store, client)
     adapter = OneDriveAdapter(auth, client)
 

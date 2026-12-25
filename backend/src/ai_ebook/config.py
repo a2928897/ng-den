@@ -6,6 +6,7 @@ Values come from ``backend/.env`` (git-ignored). See ``backend/.env.example``.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -27,9 +28,13 @@ class Settings(BaseSettings):
     # OneDrive data root inside the owner's OneDrive
     onedrive_root: str = "/AI-E-Book"
 
-    # Local PoC only: where the refresh token is kept on this machine.
-    # In production this moves to Google Secret Manager (see App開發構想.md 9.1).
+    # Refresh token storage backend:
+    # - "file": local PoC only (git-ignored JSON file)
+    # - "secret_manager": Google Cloud Secret Manager (Cloud Run production)
+    onedrive_token_store: Literal["file", "secret_manager"] = "file"
     onedrive_token_file: Path = Path(".onedrive-token.json")
+    gcp_project_id: str = ""
+    gcp_refresh_token_secret_id: str = "ai-ebook-onedrive-refresh-token"
 
     @property
     def is_configured(self) -> bool:
