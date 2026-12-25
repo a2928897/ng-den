@@ -17,7 +17,7 @@
 > 11. **Inbox 自動歸檔（2026-12-25）**：內容進入 `/Inbox` 後由 Backend 自動驗證並歸檔。Muse 投遞閘道在寫入成功後立即歸檔；直接寫入 `/Inbox` 的檔案由 Backend 監看偵測。組圖未到齊時等待，不提前歸檔（3.1.2）
 > 12. **組圖合併歸檔（2026-12-25）**：同一日期、同一擁有者、同一 `visibility`、同一 `group.slug` 的圖片，在 `order` 全部到齊後合併為一篇組圖貼文；未到齊的組圖留在 `/Inbox`（3.1.3）
 > 13. **閱讀器響應式版面（2026-12-25）**：閱讀器 UI 必須具備良好的響應式版面。手機是主要畫面；平板直向與桌面也必須正確顯示。版面依視窗寬度與 Material 3 斷點切換（8.10）
-> 14. **本機密鑰（2026-12-25）**：`backend/.env` 與 `backend/.onedrive-token.json` 只存在本機 Windows 檢出，不可提交或推送。Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token。需要這些本機值時必須在本機工作；雲端 Agent 讀不到這些檔案。`backend/.env.example` 只列出變數名稱（見 9.1 與 `.cursor/rules/local-secrets.mdc`）
+> 14. **本機密鑰（2026-12-25）**：`backend/.env` 與 `backend/.onedrive-token.json` 只存在本機檢出，不可提交或推送。Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token。需要這些本機值、路徑或部署識別時，讀取本機 `backend/.env`，不要把實值寫回倉庫；雲端 Agent 讀不到這些檔案。`backend/.env.example` 只列出變數名稱（見 9.1 與 `.cursor/rules/local-secrets.mdc`）
 > 15. **擁有者路由由後端拒絕（2026-12-26）**：完整模式的 OneDrive／OAuth／inbox-sync／PoC 路由必須由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入 JWT 不能列出、寫入或中斷 OneDrive，也不能觸發 inbox sync。PoC 路由預設關閉。投遞模式對這些路由維持 404。公開投遞服務不對匿名呼叫者提供 `/docs`、`/redoc`、`/openapi.json`。
 
 ## 核心定位
@@ -210,12 +210,12 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 │
 ├── /Inbox                                       ← 統一日期收件，不分來源資料夾
 │   └── /2026-12-24
-│       ├── muse--shaolin--family--article-slug.md
-│       ├── muse--shaolin--family--article-slug.meta.json
-│       ├── muse--mom--private--sunset-temple.png
-│       ├── muse--mom--private--sunset-temple.meta.json    ← 圖片說明 sidecar（必填）
-│       ├── grok--shaolin--family--article-slug.md
-│       └── grok--shaolin--family--article-slug.meta.json
+│       ├── muse--owner--family--article-slug.md
+│       ├── muse--owner--family--article-slug.meta.json
+│       ├── muse--member--private--sunset-temple.png
+│       ├── muse--member--private--sunset-temple.meta.json    ← 圖片說明 sidecar（必填）
+│       ├── grok--owner--family--article-slug.md
+│       └── grok--owner--family--article-slug.meta.json
 │
 ├── /Content                                     ← 依 visibility 分區（private 僅本人、family 全家可見）
 │   ├── /Family                                  ← 通用內容：所有家庭成員可見
@@ -254,7 +254,7 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 
 這是建議的邏輯結構，正式目錄與命名仍可調整。年份資料夾一律依內容的 `createdAt` 決定，之後不再搬移。
 
-資料根目錄 `/ng-den` 位於 OneDrive 根目錄，與程式碼庫（本機位於 OneDrive 的 `ShaolinProject/ng-den`）是**兩個不同的資料夾**，正式內容不可放進程式碼庫。Backend 以設定值 `ONEDRIVE_ROOT=/ng-den` 指定資料根目錄，不寫死在程式碼中。
+資料根目錄 `/ng-den` 位於 OneDrive 根目錄，與程式碼庫（本機路徑由 `LOCAL_REPO_PATH` 指定）是**兩個不同的資料夾**，正式內容不可放進程式碼庫。Backend 以設定值 `ONEDRIVE_ROOT=/ng-den` 指定資料根目錄，不寫死在程式碼中。
 
 ### 4.2 寫入責任與並行控制
 
@@ -336,12 +336,12 @@ Library 的入口。
 {
   "id": "img_01JFX7A9C2D4E6F8G0H2J4K6M8",
   "type": "image",
-  "title": "夕照下的少林山門",
+  "title": "夕照下的庭院山門",
   "caption": "黃昏逆光下的山門與石階，強調層次與空氣感。",
   "alt": "夕陽從山門後方照射，石階向上延伸至紅色山門",
   "createdAt": "2026-12-24T18:30:00+08:00",
   "updatedAt": "2026-12-24T18:30:00+08:00",
-  "tags": ["少林", "建築", "黃昏"],
+  "tags": ["庭院", "建築", "黃昏"],
   "source": "meta-muse",
   "width": 2048,
   "height": 1536,
@@ -432,11 +432,11 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
   "schemaVersion": 1,
   "id": "img_01JFX7A9C2D4E6F8G0H2J4K6M8",
   "revision": 1,
-  "title": "夕照下的少林山門",
+  "title": "夕照下的庭院山門",
   "caption": "黃昏逆光下的山門與石階，強調層次與空氣感。",
   "alt": "夕陽從山門後方照射，石階向上延伸至紅色山門",
   "description": "## 畫面重點\n\n山門位於畫面上方三分之一……\n\n## 構圖技巧\n\n- 逆光剪影\n- 引導線（石階）",
-  "tags": ["少林", "建築", "黃昏"],
+  "tags": ["庭院", "建築", "黃昏"],
   "source": "meta-muse",
   "createdAt": "2026-12-24T18:30:00+08:00",
   "updatedAt": "2026-12-24T18:30:00+08:00",
@@ -470,7 +470,7 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
   "updatedAt": "2026-12-25T09:12:44+08:00",
   "likes": [
     { "userId": "usr_01JFZ3OWNER…", "createdAt": "2026-12-24T21:03:10+08:00" },
-    { "userId": "usr_01JFZ4MOM…",   "createdAt": "2026-12-25T07:41:02+08:00" }
+    { "userId": "usr_01JFZ4MEMB…",   "createdAt": "2026-12-25T07:41:02+08:00" }
   ],
   "comments": [
     {
@@ -486,7 +486,7 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
     {
       "id": "cmt_01JFZ9K2…",
       "parentId": "cmt_01JFY2B7…",
-      "authorId": "usr_01JFZ4MOM…",
+      "authorId": "usr_01JFZ4MEMB…",
       "body": "這是去年去的那次嗎？",
       "createdAt": "2026-12-25T07:42:30+08:00",
       "updatedAt": "2026-12-25T07:42:30+08:00",
@@ -518,7 +518,7 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
   "revision": 311,
   "items": {
     "img_01JFX7A9C2D4E6F8G0H2J4K6M8": {
-      "likedBy": ["usr_01JFZ3OWNER…", "usr_01JFZ4MOM…"],
+      "likedBy": ["usr_01JFZ3OWNER…", "usr_01JFZ4MEMB…"],
       "commentCount": 2,
       "lastCommentAt": "2026-12-25T07:42:30+08:00",
       "revision": 7
@@ -528,7 +528,7 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
 ```
 
 - 摘要是所有成員共用的檔案，因此**不存「我是否按讚」**，改存 `likedBy` 成員清單；前端以目前登入的 `userId` 計算 `likedByMe`，讚數即清單長度
-- 家庭規模（十人以內）下 `likedBy` 清單很小，可以直接顯示「媽媽、爸爸等 3 人說讚」
+- 家庭規模（十人以內）下 `likedBy` 清單很小，可以直接顯示「成員甲、成員乙等 3 人說讚」
 - 前端隨年度 Catalog 一起載入並快取於 IndexedDB
 - 摘要可由互動檔完整重建；寫入衝突時以 `eTag` 重試，或延後由對帳作業修正
 - 若未來成員數或互動量增加導致摘要成為寫入熱點，再改為 Backend 定期彙整
@@ -608,18 +608,18 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
   "members": [
     {
       "userId": "usr_01JFZ3OWNER…",
-      "displayName": "阿宏",
+      "displayName": "成員甲",
       "avatarColor": "#3b6ea5",
-      "username": "ahong",
+      "username": "member-a",
       "role": "owner",
       "status": "active",
       "createdAt": "2026-12-25T10:00:00+08:00"
     },
     {
-      "userId": "usr_01JFZ4MOM…",
-      "displayName": "媽媽",
+      "userId": "usr_01JFZ4MEMB…",
+      "displayName": "成員乙",
       "avatarColor": "#a5523b",
-      "username": "mom",
+      "username": "member-b",
       "role": "member",
       "status": "active",
       "createdAt": "2026-12-25T10:30:00+08:00"
@@ -635,7 +635,7 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
   "schemaVersion": 1,
   "revision": 9,
   "credentials": {
-    "usr_01JFZ4MOM…": {
+    "usr_01JFZ4MEMB…": {
       "passwordHash": "$argon2id$v=19$m=19456,t=2,p=1$…",
       "mustChangePassword": true,
       "passwordChangedAt": "2026-12-25T10:30:00+08:00",
@@ -677,10 +677,10 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
 不開放自行註冊。第一版由 owner 在自己的電腦執行 Backend 附帶的命令列工具管理帳號，工具透過 Microsoft Graph 直接讀寫 `members.json` 與 `credentials.json`：
 
 ```bash
-uv run family-admin create-user --username mom --display-name 媽媽 --role member
+uv run family-admin create-user --username member-b --display-name 成員乙 --role member
 #   → 產生一組隨機初始密碼並顯示一次
-uv run family-admin reset-password --username mom
-uv run family-admin set-role --username dad --role admin
+uv run family-admin reset-password --username member-b
+uv run family-admin set-role --username member-c --role admin
 uv run family-admin disable --username guest
 uv run family-admin list
 ```
@@ -906,20 +906,20 @@ body {
 │                                      │
 ├──────────────────────────────────────┤
 │  ♥ 3   💬 2   ↗ 分享   ⤢ 原圖         │  Aria Toolbar（方向鍵切換）
-│  媽媽、爸爸等 3 人說讚                  │  點擊顯示按讚成員清單
+│  成員甲、成員乙等 3 人說讚                  │  點擊顯示按讚成員清單
 ├──────────────────────────────────────┤
-│  夕照下的少林山門                      │  title
+│  夕照下的庭院山門                      │  title
 │  黃昏逆光下的山門與石階……              │  caption
 │  ▸ 展開完整說明                        │  description（Markdown，@defer 載入）
-│  #少林 #建築 #黃昏                     │  Chips
+│  #庭院 #建築 #黃昏                     │  Chips
 ├──────────────────────────────────────┤
 │  留言 (2)                             │  @defer (on viewport)
 │  ┌──────────────────────────────┐    │
-│  │ (宏) 寫下你的想法…      [送出] │    │  Material Form Field + Signal Forms
+│  │ (甲) 寫下你的想法…      [送出] │    │  Material Form Field + Signal Forms
 │  └──────────────────────────────┘    │
-│  (宏) 阿宏 · 12/24 21:05          ⋮  │  頭像（名字首字 + avatarColor）
+│  (甲) 成員甲 · 12/24 21:05        ⋮  │  頭像（名字首字 + avatarColor）
 │      石階的引導線很漂亮……             │  ⋮ 選單：編輯／刪除（依權限顯示）
-│      ↳ (媽) 媽媽 · 12/25 07:42       │  一層回覆
+│      ↳ (乙) 成員乙 · 12/25 07:42     │  一層回覆
 │          這是去年去的那次嗎？          │
 │      回覆                             │
 └──────────────────────────────────────┘
@@ -990,7 +990,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 6. Cloud Run 以 Delta API 偵測 OneDrive 變更，完成索引、縮圖與 Catalog 更新
 7. Backend 代表各成員讀取內容、寫入互動，一律使用擁有者的 Graph Token
 
-本機密鑰只存在於擁有者本機 Windows 檢出的 `backend/.env` 與 `backend/.onedrive-token.json`，不可提交或推送。Cloud Run 從 Google Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token，不讀這些本機檔。需要本機值的任務必須在本機進行；雲端 Agent 讀不到這些檔案。`backend/.env.example` 只列出變數名稱。AI 遵循專案規則 `.cursor/rules/local-secrets.mdc`。
+本機密鑰只存在於擁有者本機檢出的 `backend/.env` 與 `backend/.onedrive-token.json`，不可提交或推送。Cloud Run 從 Google Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token，不讀這些本機檔。需要本機值的任務必須在本機進行；雲端 Agent 讀不到這些檔案。`backend/.env.example` 只列出變數名稱。需要本機路徑、應用程式識別或部署網址時，讀取本機 `backend/.env`，不要把實值寫回倉庫。AI 遵循專案規則 `.cursor/rules/local-secrets.mdc`。
 
 ### 9.2 成員登入：平台自建帳號密碼
 
@@ -1248,7 +1248,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 內容進入 `/Inbox` 後自動歸檔：Muse 投遞寫入成功後立即歸檔，直接寫入 `/Inbox` 的檔案由 Backend 監看偵測；組圖未到齊時等待（2026-12-25）
 - 組圖依同一日期、擁有者、`visibility` 與 `group.slug` 合併為一篇貼文；每一個 `order` 到齊才歸檔，未到齊留在 `/Inbox`（2026-12-25）
 - 閱讀器 UI 必須具備良好響應式版面：手機為主要畫面，平板直向與桌面也必須正確顯示；版面依視窗寬度與 Material 3 斷點切換（2026-12-25）
-- 本機密鑰只存在本機 Windows 檢出：`backend/.env` 與 `backend/.onedrive-token.json` 不可提交或推送；Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token；需要本機值時在本機工作；`backend/.env.example` 只列出變數名稱（2026-12-25）
+- 本機密鑰只存在本機檢出：`backend/.env` 與 `backend/.onedrive-token.json` 不可提交或推送；Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token；需要本機值時在本機工作；`backend/.env.example` 只列出變數名稱（2026-12-25）
 - 擁有者 OneDrive／OAuth／inbox-sync／PoC 路由由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入 JWT 不能操作這些路由。PoC 路由預設關閉（2026-12-26）
 - AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
 

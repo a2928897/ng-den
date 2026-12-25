@@ -11,10 +11,10 @@
 
 ```powershell
 # 幫自己開通
-uv run python -m ng_den.cli agents create --handle shaolin --name "Shaolin" --source meta-muse
+uv run python -m ng_den.cli agents create --handle owner --name "Owner" --source meta-muse
 
 # 幫家人開通（每位家人各自一把，memberHandle 用小寫英文/數字/連字號）
-uv run python -m ng_den.cli agents create --handle mom --name "媽媽" --source meta-muse
+uv run python -m ng_den.cli agents create --handle member --name "Member" --source meta-muse
 
 # 查看目前所有 Agent（只顯示金鑰後 4 碼）
 uv run python -m ng_den.cli agents list
@@ -68,11 +68,11 @@ uv run python -m ng_den.cli agents revoke agt_01...
   "slug": "sunset-temple",
   "meta": {
     "schemaVersion": 1,
-    "title": "夕照下的少林山門",
+    "title": "夕照下的庭院山門",
     "caption": "黃昏逆光下的山門與石階，強調層次與空氣感。",
     "alt": "夕陽從山門後方照射，石階向上延伸至紅色山門",
     "description": "## 畫面重點\n\n山門位於畫面上方三分之一……",
-    "tags": ["少林", "建築", "黃昏"],
+    "tags": ["庭院", "建築", "黃昏"],
     "generation": {
       "model": "Meta Muse",
       "prompt": "可選：原始生成提示詞"

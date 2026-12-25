@@ -2,9 +2,9 @@
 
 Usage (from ``backend/``)::
 
-    uv run family-admin create-user --username mom --display-name 媽媽 --role member
-    uv run family-admin reset-password --username mom
-    uv run family-admin set-role --username dad --role admin
+    uv run family-admin create-user --username member --display-name Member --role member
+    uv run family-admin reset-password --username member
+    uv run family-admin set-role --username admin --role admin
     uv run family-admin disable --username guest
     uv run family-admin list
 """

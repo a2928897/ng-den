@@ -12,7 +12,7 @@ from family_fakes import FakeFamilyGraph
 from ng_den.config import Settings
 from ng_den.main import create_app
 from ng_den.onedrive import FileTokenStore
-from test_family_reader import MOM_PASSWORD, OWNER_PASSWORD, _auth, _login, _seed_users
+from test_family_reader import MEMBER_PASSWORD, OWNER_PASSWORD, _auth, _login, _seed_users
 
 OWNER_ROUTES = [
     ("GET", "/api/v1/auth/onedrive/login-url", None),
@@ -95,9 +95,9 @@ def test_family_member_jwt_cannot_use_owner_or_poc_routes(settings, token_store)
     _seed_users(graph)
     cfg = settings.model_copy(update={"enable_poc_routes": True})
     with _client(cfg, token_store, graph) as client:
-        mom = _login(client, "mom", MOM_PASSWORD)
-        owner_login = _login(client, "ahong", OWNER_PASSWORD)
-        member_headers = _auth(mom)
+        member = _login(client, "member", MEMBER_PASSWORD)
+        owner_login = _login(client, "owner", OWNER_PASSWORD)
+        member_headers = _auth(member)
         owner_role_headers = _auth(owner_login)
         for headers in (member_headers, owner_role_headers):
             for method, path, body in OWNER_ROUTES + POC_ROUTES:
@@ -184,7 +184,7 @@ def test_unknown_login_still_returns_generic_error(settings, token_store):
     _seed_users(graph)
     with _client(settings, token_store, graph) as client:
         missing = client.post("/api/v1/auth/login", json={"username": "nobody", "password": "whatever1"})
-        wrong = client.post("/api/v1/auth/login", json={"username": "mom", "password": "wrong-password"})
+        wrong = client.post("/api/v1/auth/login", json={"username": "member", "password": "wrong-password"})
     assert missing.status_code == 401
     assert wrong.status_code == 401
     assert missing.json()["detail"] == wrong.json()["detail"] == "帳號或密碼錯誤"
@@ -201,14 +201,14 @@ def test_ingest_mode_hides_owner_routes_and_docs(settings, token_store):
         assert client.get("/docs").status_code == 404
         assert client.get("/redoc").status_code == 404
         assert client.get("/openapi.json").status_code == 404
-        assert client.post("/api/v1/auth/login", json={"username": "mom", "password": MOM_PASSWORD}).status_code == 404
+        assert client.post("/api/v1/auth/login", json={"username": "member", "password": MEMBER_PASSWORD}).status_code == 404
 
 
 def test_family_login_still_works_for_reader(settings, token_store):
     graph = FakeFamilyGraph()
     _seed_users(graph)
     with _client(settings, token_store, graph) as client:
-        tokens = _login(client, "mom", MOM_PASSWORD)
+        tokens = _login(client, "member", MEMBER_PASSWORD)
         me = client.get("/api/v1/me", headers=_auth(tokens))
         unauth = client.get("/api/v1/me")
     assert me.status_code == 200

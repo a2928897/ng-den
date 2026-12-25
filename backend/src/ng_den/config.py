@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     onedrive_token_store: Literal["file", "secret_manager"] = "file"
     onedrive_token_file: Path = Path(".onedrive-token.json")
     gcp_project_id: str = ""
-    gcp_refresh_token_secret_id: str = "ai-ebook-onedrive-refresh-token"
+    gcp_refresh_token_secret_id: str = ""
 
     # Service surface:
     # - "full": family reader + ingest + owner routes (local dev / private Cloud Run)

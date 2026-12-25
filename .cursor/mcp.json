@@ -1,11 +1,8 @@
 {
   "mcpServers": {
     "angular-cli": {
-      "command": "C:\\Program Files\\nodejs\\npx.cmd",
-      "args": ["-y", "@angular/cli", "mcp"],
-      "env": {
-        "PATH": "C:\\Program Files\\nodejs;C:\\Windows\\System32;C:\\Windows"
-      }
+      "command": "npx",
+      "args": ["-y", "@angular/cli", "mcp"]
     }
   }
 }

@@ -33,7 +33,7 @@ def _sync(settings, token_store, graph: FakeArchiveGraph, min_age: float = 0) ->
 
 
 def _put_article(graph: FakeArchiveGraph, day: str, slug: str, body: str = "# Notes\n") -> str:
-    name = f"muse--shaolin--private--{slug}"
+    name = f"muse--owner--private--{slug}"
     graph.folders.add(f"{ROOT}/Inbox/{day}")
     graph.put(f"{ROOT}/Inbox/{day}/{name}.md", body)
     graph.put(f"{ROOT}/Inbox/{day}/{name}.meta.json", _sidecar(title=slug, createdAt=f"{day}T08:00:00+08:00"))
@@ -78,7 +78,7 @@ async def test_expired_delta_token_falls_back_and_still_archives(settings, token
 
 async def test_invalid_item_stays_and_retries_on_next_sync(settings, token_store):
     graph = FakeArchiveGraph()
-    name = "muse--shaolin--private--needs-fix"
+    name = "muse--owner--private--needs-fix"
     graph.folders.add(f"{ROOT}/Inbox/2026-12-26")
     graph.put(f"{ROOT}/Inbox/2026-12-26/{name}.md", "# Broken\n")
     graph.put(
@@ -169,8 +169,8 @@ async def test_ingest_upload_archives_without_manual_cli(settings, token_store):
     registry = AgentRegistry()
     record, key = new_agent_record(
         member_id=OWNER,
-        member_handle="shaolin",
-        member_name="Shaolin",
+        member_handle="owner",
+        member_name="Owner",
         source="meta-muse",
         note=None,
     )
@@ -203,7 +203,7 @@ async def test_ingest_upload_archives_without_manual_cli(settings, token_store):
         )
     await http.aclose()
     assert response.status_code == 201, response.text
-    inbox_body = f"{ROOT}/Inbox/2026-12-26/muse--shaolin--private--muse-auto.md"
+    inbox_body = f"{ROOT}/Inbox/2026-12-26/muse--owner--private--muse-auto.md"
     assert inbox_body not in graph.files
     articles = [
         path
@@ -230,4 +230,4 @@ async def test_auto_sync_waits_for_complete_group_then_archives(settings, token_
     assert f"{ROOT}/Inbox/2026-12-26/{second}.png" not in graph.files
     catalog = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])
     assert catalog["items"][0]["imageCount"] == 2
-    assert catalog["items"][0]["groupSlug"] == "bubu-day"
+    assert catalog["items"][0]["groupSlug"] == "garden-day"

@@ -52,15 +52,15 @@ def _make_gateway_app(
     reg = AgentRegistry()
     active_rec, active_key = new_agent_record(
         member_id="usr_01JFX000000000000000000001",
-        member_handle="mom",
-        member_name="媽媽",
+        member_handle="member",
+        member_name="Member",
         source="meta-muse",
-        note="Mom's Meta Muse",
+        note="Member Meta Muse",
     )
     revoked_rec, revoked_key = new_agent_record(
         member_id="usr_01JFX000000000000000000002",
-        member_handle="dad",
-        member_name="爸爸",
+        member_handle="adminuser",
+        member_name="Admin",
         source="meta-muse",
         note=None,
     )
@@ -99,8 +99,8 @@ async def test_whoami_accepts_active_key_and_rejects_bad_or_revoked(fake_graph, 
         assert r_ok.status_code == 200
         body = r_ok.json()
         assert body["agentId"] == active_rec.agentId
-        assert body["memberHandle"] == "mom"
-        assert body["memberName"] == "媽媽"
+        assert body["memberHandle"] == "member"
+        assert body["memberName"] == "Member"
         assert body["source"] == "meta-muse"
     await http.aclose()
 
@@ -108,16 +108,16 @@ async def test_whoami_accepts_active_key_and_rejects_bad_or_revoked(fake_graph, 
 async def test_submit_article_writes_attributed_pair_and_blocks_duplicate(fake_graph, settings, token_store):
     app, http, active_key, _, _ = _make_gateway_app(fake_graph, settings, token_store)
     headers = {"Authorization": f"Bearer {active_key}"}
-    md_bytes = "# 少林筆記\n\n這是一篇測試文章。".encode("utf-8")
+    md_bytes = "# 測試筆記\n\n這是一篇測試文章。".encode("utf-8")
     payload: dict[str, Any] = {
         "kind": "article",
         "date": "2026-12-25",
-        "slug": "shaolin-notes",
+        "slug": "sample-notes",
         "meta": {
             "schemaVersion": 1,
-            "title": "少林筆記",
+            "title": "測試筆記",
             "summary": "測試摘要",
-            "tags": ["少林", "筆記"],
+            "tags": ["筆記", "測試"],
             "source": "grok-bot",  # attacker tries to spoof source -> server must override to meta-muse
         },
         "file": {"contentBase64": base64.b64encode(md_bytes).decode("ascii")},
@@ -126,18 +126,18 @@ async def test_submit_article_writes_attributed_pair_and_blocks_duplicate(fake_g
         r = await client.post("/api/v1/ingest/items", headers=headers, json=payload)
         assert r.status_code == 201, r.text
         body = r.json()
-        assert body["path"] == "/ng-den/Inbox/2026-12-25/muse--mom--private--shaolin-notes.md"
-        assert body["metaPath"] == "/ng-den/Inbox/2026-12-25/muse--mom--private--shaolin-notes.meta.json"
+        assert body["path"] == "/ng-den/Inbox/2026-12-25/muse--member--private--sample-notes.md"
+        assert body["metaPath"] == "/ng-den/Inbox/2026-12-25/muse--member--private--sample-notes.meta.json"
         assert body["visibility"] == "private"
-        assert body["submittedBy"]["memberHandle"] == "mom"
-        assert body["submittedBy"]["memberName"] == "媽媽"
+        assert body["submittedBy"]["memberHandle"] == "member"
+        assert body["submittedBy"]["memberName"] == "Member"
 
         # Verify stored sidecar has forced source + visibility/owner + submittedBy + integrity
         stored_meta = json.loads(fake_graph.files[body["metaPath"]]["content"].decode("utf-8"))
         assert stored_meta["source"] == "meta-muse"
         assert stored_meta["visibility"] == "private"
         assert stored_meta["ownerMemberId"] == "usr_01JFX000000000000000000001"
-        assert stored_meta["submittedBy"]["memberHandle"] == "mom"
+        assert stored_meta["submittedBy"]["memberHandle"] == "member"
         assert stored_meta["integrity"]["bytes"] == len(md_bytes)
         assert stored_meta["integrity"]["sha256"].startswith("sha256:")
 
@@ -160,7 +160,7 @@ async def test_visibility_family_and_invalid_values(fake_graph, settings, token_
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         r = await client.post("/api/v1/ingest/items", headers=headers, json={**base, "visibility": "family"})
         assert r.status_code == 201, r.text
-        assert r.json()["path"] == "/ng-den/Inbox/2026-12-25/muse--mom--family--family-recipe.md"
+        assert r.json()["path"] == "/ng-den/Inbox/2026-12-25/muse--member--family--family-recipe.md"
         stored = json.loads(fake_graph.files[r.json()["metaPath"]]["content"].decode("utf-8"))
         assert stored["visibility"] == "family"
 
@@ -190,12 +190,12 @@ async def test_submit_grouped_images_allows_omitting_description_after_first(fak
                 "slug": "autumn-01",
                 "meta": {
                     "schemaVersion": 1,
-                    "title": "少林秋色（一）",
+                    "title": "庭院秋色（一）",
                     "caption": "第一張",
                     "alt": "銀杏大道",
                     "description": "這是一組 3 張的秋色組圖全文。",
                     "tags": ["旅遊", "攝影"],
-                    "group": {"slug": "shaolin-autumn", "order": 1, "total": 3},
+                    "group": {"slug": "garden-autumn", "order": 1, "total": 3},
                 },
                 "file": {"contentBase64": png_b64},
             },
@@ -213,18 +213,18 @@ async def test_submit_grouped_images_allows_omitting_description_after_first(fak
                 "slug": "autumn-02",
                 "meta": {
                     "schemaVersion": 1,
-                    "title": "少林秋色（二）",
+                    "title": "庭院秋色（二）",
                     "caption": "第二張",
                     "alt": "紅牆落葉",
                     "tags": ["旅遊", "攝影"],
-                    "group": {"slug": "shaolin-autumn", "order": 2, "total": 3},
+                    "group": {"slug": "garden-autumn", "order": 2, "total": 3},
                 },
                 "file": {"contentBase64": png_b64},
             },
         )
         assert r2.status_code == 201, r2.text
         stored2 = json.loads(fake_graph.files[r2.json()["metaPath"]]["content"].decode("utf-8"))
-        assert stored2["group"] == {"slug": "shaolin-autumn", "order": 2, "total": 3}
+        assert stored2["group"] == {"slug": "garden-autumn", "order": 2, "total": 3}
 
         # Standalone image without description must still be rejected
         r_bad = await client.post(
@@ -262,7 +262,7 @@ async def test_submit_image_sanitizes_exif_and_strips_polyglot_tail(fake_graph, 
             "caption": "黃昏逆光下的山門",
             "alt": "夕陽照射在山門上",
             "description": "## 構圖\n\n逆光剪影。",
-            "tags": ["少林", "黃昏"],
+            "tags": ["庭院", "黃昏"],
         },
         "file": {"contentBase64": base64.b64encode(raw_jpg).decode("ascii")},
     }

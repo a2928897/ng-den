@@ -43,13 +43,13 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
 ```text
 /ng-den/Inbox/
 ├── 2026-12-24/
-│   ├── muse--shaolin--family--github-copilot-agents.md
-│   ├── muse--shaolin--family--github-copilot-agents.meta.json
-│   ├── muse--mom--private--sunset-temple.png
-│   └── muse--mom--private--sunset-temple.meta.json
+│   ├── muse--owner--family--github-copilot-agents.md
+│   ├── muse--owner--family--github-copilot-agents.meta.json
+│   ├── muse--member--private--sunset-temple.png
+│   └── muse--member--private--sunset-temple.meta.json
 │
 ├── 2026-12-25/
-│   ├── grok--shaolin--family--rust-async-notes.md
+│   ├── grok--owner--family--rust-async-notes.md
 │   ├── grok--rust-async-notes.meta.json
 │   ├── grok--rust-async-notes-cover.webp
 │   └── grok--rust-async-notes-cover.meta.json
@@ -67,7 +67,7 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
 
 - `{visibility}` 為 `private`（個人，預設）或 `family`（通用），由投遞者在請求明確宣告；經投遞閘道者由伺服器依金鑰與宣告組裝檔名，Agent 傳入的檔名一律不採用。最長檔名約 107 字元，遠低於 OneDrive 255 字元上限。
 
-- `{prefix}` 為來源短前綴（`muse`、`grok`）；`{memberHandle}` 為家人代號（小寫 kebab-case，≤ 20 字元，如 `shaolin`、`mom`），**由投遞閘道依金鑰自動填入，Agent 不可偽造**；`{slug}` 為小寫英文 kebab-case（`^[a-z0-9]+(?:-[a-z0-9]+)*$`），建議 ≤ 60 字元。
+- `{prefix}` 為來源短前綴（`muse`、`grok`）；`{memberHandle}` 為家人代號（小寫 kebab-case，≤ 20 字元，如 `owner`、`member`），**由投遞閘道依金鑰自動填入，Agent 不可偽造**；`{slug}` 為小寫英文 kebab-case（`^[a-z0-9]+(?:-[a-z0-9]+)*$`），建議 ≤ 60 字元。
 - 經投遞閘道寫入的 `.meta.json` 會由後端自動注入 `submittedBy`（`{memberId, memberHandle, memberName, agentId, channel, submittedAt}`）與 `integrity`（`{sha256, bytes}`），讓每篇文章與圖文都能精確追溯是哪位家人的哪個 Agent 推送的。
 - 本體與說明**必須同 basename 配對**，後端以此配對；孤兒檔案不歸檔。
 - 圖片副檔名可為 `png`、`jpg`、`jpeg`、`webp`；歸檔時保留原格式存為 `original.{ext}`（`jpeg` 正規化為 `jpg`）。
@@ -107,16 +107,16 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
 ```json
 {
   "schemaVersion": 1,
-  "title": "夕照下的少林山門",
+  "title": "夕照下的庭院山門",
   "caption": "黃昏逆光下的山門與石階，強調層次與空氣感。",
   "alt": "夕陽從山門後方照射，石階向上延伸至紅色山門",
   "description": "## 畫面重點\n\n山門位於畫面上方三分之一……\n\n## 構圖技巧\n\n- 逆光剪影\n- 引導線（石階）",
-  "tags": ["少林", "建築", "黃昏"],
+  "tags": ["庭院", "建築", "黃昏"],
   "source": "meta-muse",
   "createdAt": "2026-12-24T18:30:00+08:00",
   "generation": {
     "model": "Meta Muse",
-    "prompt": "黃昏少林山門，逆光……<original prompt>"
+    "prompt": "黃昏庭院山門，逆光……<original prompt>"
   }
 }
 ```
@@ -222,12 +222,12 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
 {
   "id": "img_01JFX7A9C2D4E6F8G0H2J4K6M8",
   "type": "image",
-  "title": "夕照下的少林山門",
+  "title": "夕照下的庭院山門",
   "caption": "黃昏逆光下的山門與石階，強調層次與空氣感。",
   "alt": "夕陽從山門後方照射，石階向上延伸至紅色山門",
   "createdAt": "2026-12-24T18:30:00+08:00",
   "updatedAt": "2026-12-24T18:30:00+08:00",
-  "tags": ["少林", "建築", "黃昏"],
+  "tags": ["庭院", "建築", "黃昏"],
   "source": "meta-muse",
   "visibility": "private",
   "ownerMemberId": "usr_01JFX000000000000000000001",
@@ -291,9 +291,9 @@ Catalog 只保存列表畫面需要的資訊與位置，不保存本體與完整
 {
   "schemaVersion": 1,
   "items": {
-    "meta-muse|muse--mom--private--sunset-temple.png|9f2c…": {
+    "meta-muse|muse--member--private--sunset-temple.png|9f2c…": {
       "contentId": "img_01JFX7A9C2D4E6F8G0H2J4K6M8",
-      "inboxPath": "/ng-den/Inbox/2026-12-24/muse--mom--private--sunset-temple.png",
+      "inboxPath": "/ng-den/Inbox/2026-12-24/muse--member--private--sunset-temple.png",
       "archivedAt": "2026-12-25T12:00:00+08:00"
     }
   },
@@ -334,7 +334,7 @@ Catalog 只保存列表畫面需要的資訊與位置，不保存本體與完整
 【檔名規則】
 - 一律以 muse--{memberHandle}--{visibility}-- 為前綴：文章 muse--{memberHandle}--{visibility}--{slug}.md、
   圖片 muse--{memberHandle}--{visibility}--{slug}.{ext}
-  （memberHandle 為所屬家人代號，本次整理一律用 shaolin；visibility 為 private 或 family）
+  （memberHandle 為所屬家人代號，本次整理一律用 owner；visibility 為 private 或 family）
 - slug 為小寫英文 kebab-case（由標題轉寫，≤60 字元），同一日期內不可重複
 
 【權限判斷（整理時必填，不要猜）】

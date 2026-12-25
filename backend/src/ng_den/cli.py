@@ -2,7 +2,7 @@
 
 Usage (from ``backend/``)::
 
-    uv run python -m ng_den.cli agents create --handle shaolin --name "Shaolin" --source meta-muse
+    uv run python -m ng_den.cli agents create --handle owner --name "Owner" --source meta-muse
     uv run python -m ng_den.cli agents list
     uv run python -m ng_den.cli agents revoke agt_01...
     uv run python -m ng_den.cli archive
@@ -141,8 +141,8 @@ def build_parser() -> argparse.ArgumentParser:
     a_sub.add_parser("list", help="List registered agents")
 
     create = a_sub.add_parser("create", help="Create a new per-member agent key")
-    create.add_argument("--handle", required=True, help="Member handle, lowercase kebab-case (e.g. shaolin, mom)")
-    create.add_argument("--name", required=True, help="Display name (e.g. Shaolin, 媽媽)")
+    create.add_argument("--handle", required=True, help="Member handle, lowercase kebab-case (e.g. owner, member)")
+    create.add_argument("--name", required=True, help="Display name (e.g. Owner, Member)")
     create.add_argument("--source", choices=["meta-muse", "grok-bot"], default="meta-muse")
     create.add_argument("--member-id", default=None, help="Existing usr_ULID (auto-generated if omitted)")
     create.add_argument("--note", default=None, help="Optional note")

@@ -225,7 +225,7 @@ def _job(settings, token_store, graph: FakeArchiveGraph) -> ArchiveJob:
 async def test_private_article_archives_and_cleans_inbox(settings, token_store):
     graph = FakeArchiveGraph()
     body = "# Kubernetes notes\n\nA short private article.\n"
-    name = "muse--shaolin--private--ax-agent-workloads"
+    name = "muse--owner--private--ax-agent-workloads"
     graph.folders.add(f"{ROOT}/Inbox/2026-12-14")
     graph.put(f"{ROOT}/Inbox/2026-12-14/{name}.md", body)
     graph.put(
@@ -260,18 +260,18 @@ async def test_private_article_archives_and_cleans_inbox(settings, token_store):
 async def test_family_image_writes_variants_and_family_catalog(settings, token_store):
     graph = FakeArchiveGraph()
     image = _png(800, 600)
-    name = "muse--shaolin--family--bubu-watch-tv"
+    name = "muse--owner--family--garden-watch-light"
     graph.folders.add(f"{ROOT}/Inbox/2026-12-11")
     graph.put(f"{ROOT}/Inbox/2026-12-11/{name}.png", image)
     graph.put(
         f"{ROOT}/Inbox/2026-12-11/{name}.meta.json",
         _sidecar(
-            title="Bubu watching TV",
-            caption="Bubu sits in front of the television.",
-            alt="A dog watching a television screen",
-            description="## Scene\n\nBubu is watching TV.",
+            title="Garden light",
+            caption="A lantern sits beside the garden path.",
+            alt="A lantern beside a garden path",
+            description="## Scene\n\nA lantern is beside the garden path.",
             visibility="family",
-            tags=["family", "pets"],
+            tags=["family", "garden"],
         ),
     )
 
@@ -303,7 +303,7 @@ async def test_family_image_writes_variants_and_family_catalog(settings, token_s
 
 async def test_invalid_sidecar_stays_in_inbox(settings, token_store):
     graph = FakeArchiveGraph()
-    name = "muse--shaolin--private--broken-article"
+    name = "muse--owner--private--broken-article"
     graph.folders.add(f"{ROOT}/Inbox/2026-12-15")
     graph.put(f"{ROOT}/Inbox/2026-12-15/{name}.md", "# Still here\n")
     graph.put(
@@ -361,7 +361,7 @@ async def test_existing_article_body_reuses_content_id(settings, token_store):
             }
         ),
     )
-    name = "muse--shaolin--private--unhobbling-agent-harnesses"
+    name = "muse--owner--private--unhobbling-agent-harnesses"
     graph.put(f"{ROOT}/Inbox/2026-12-12/{name}.md", body)
     graph.put(
         f"{ROOT}/Inbox/2026-12-12/{name}.meta.json",
@@ -386,7 +386,7 @@ async def test_existing_article_body_reuses_content_id(settings, token_store):
 async def test_catalog_failure_leaves_inbox_copy(settings, token_store):
     graph = FakeArchiveGraph()
     body = "# Catalog will fail\n"
-    name = "muse--shaolin--private--catalog-failure"
+    name = "muse--owner--private--catalog-failure"
     graph.folders.add(f"{ROOT}/Inbox/2026-12-16")
     graph.put(f"{ROOT}/Inbox/2026-12-16/{name}.md", body)
     graph.put(
@@ -405,7 +405,7 @@ async def test_catalog_failure_leaves_inbox_copy(settings, token_store):
 
 async def test_rerun_does_not_create_a_second_article(settings, token_store):
     graph = FakeArchiveGraph()
-    name = "muse--shaolin--private--repeat-archive"
+    name = "muse--owner--private--repeat-archive"
     graph.folders.add(f"{ROOT}/Inbox/2026-12-17")
     graph.put(f"{ROOT}/Inbox/2026-12-17/{name}.md", "# Once\n")
     graph.put(
@@ -440,7 +440,7 @@ async def test_fresh_upload_waits_until_size_settles(settings, token_store):
     from datetime import datetime, timezone
 
     graph = FakeArchiveGraph()
-    name = "muse--shaolin--private--still-uploading"
+    name = "muse--owner--private--still-uploading"
     graph.folders.add(f"{ROOT}/Inbox/2026-12-18")
     body_path = f"{ROOT}/Inbox/2026-12-18/{name}.md"
     meta_path = f"{ROOT}/Inbox/2026-12-18/{name}.meta.json"
@@ -468,10 +468,10 @@ def _put_grouped_image(
     slug: str,
     order: int,
     total: int = 2,
-    group_slug: str = "bubu-day",
+    group_slug: str = "garden-day",
     visibility: str = "family",
     owner: str = OWNER,
-    handle: str = "shaolin",
+    handle: str = "owner",
     tags: list[str] | None = None,
     description: str | None = None,
     color: tuple[int, int, int] = (40, 120, 200),
@@ -486,7 +486,7 @@ def _put_grouped_image(
         "visibility": visibility,
         "ownerMemberId": owner,
         "createdAt": f"{day}T08:00:00+08:00",
-        "tags": tags or ["life", "pets"],
+        "tags": tags or ["life", "garden"],
         "group": {"slug": group_slug, "order": order, "total": total},
     }
     if description is not None:
@@ -499,9 +499,9 @@ def _put_grouped_image(
 
 async def test_complete_group_archives_as_one_post(settings, token_store):
     graph = FakeArchiveGraph()
-    first = _put_grouped_image(graph, day="2026-12-19", slug="bubu-01", order=1, tags=["Life", "pets"])
+    first = _put_grouped_image(graph, day="2026-12-19", slug="garden-01", order=1, tags=["Life", "garden"])
     second = _put_grouped_image(
-        graph, day="2026-12-19", slug="bubu-02", order=2, tags=["pets", "Evening"], color=(10, 20, 30)
+        graph, day="2026-12-19", slug="garden-02", order=2, tags=["garden", "Evening"], color=(10, 20, 30)
     )
 
     result = await _job(settings, token_store, graph).run()
@@ -525,8 +525,8 @@ async def test_complete_group_archives_as_one_post(settings, token_store):
     item = catalog["items"][0]
     assert item["id"] == content_id
     assert item["imageCount"] == 2
-    assert item["groupSlug"] == "bubu-day"
-    assert item["tags"] == ["Life", "pets", "Evening"]
+    assert item["groupSlug"] == "garden-day"
+    assert item["tags"] == ["Life", "garden", "Evening"]
     assert isinstance(item["blurhash"], str) and len(item["blurhash"]) > 6
     assert item["dominantColor"].startswith("#")
     assert len(item["storage"]["images"]) == 2
@@ -582,7 +582,7 @@ async def test_same_slug_does_not_merge_across_visibility_or_owner(settings, tok
         order=1,
         visibility="private",
         owner=OWNER,
-        handle="shaolin",
+        handle="owner",
     )
     _put_grouped_image(
         graph,
@@ -591,27 +591,27 @@ async def test_same_slug_does_not_merge_across_visibility_or_owner(settings, tok
         order=2,
         visibility="private",
         owner=OWNER,
-        handle="shaolin",
+        handle="owner",
     )
     _put_grouped_image(
         graph,
         day="2026-12-22",
-        slug="mom-01",
+        slug="member-01",
         order=1,
         visibility="family",
         owner=OTHER,
-        handle="mom",
-        group_slug="bubu-day",
+        handle="member",
+        group_slug="garden-day",
     )
     _put_grouped_image(
         graph,
         day="2026-12-22",
-        slug="mom-02",
+        slug="member-02",
         order=2,
         visibility="family",
         owner=OTHER,
-        handle="mom",
-        group_slug="bubu-day",
+        handle="member",
+        group_slug="garden-day",
     )
 
     result = await _job(settings, token_store, graph).run()
@@ -622,7 +622,7 @@ async def test_same_slug_does_not_merge_across_visibility_or_owner(settings, tok
     private = json.loads(graph.files[f"{ROOT}/Catalog/private/{OWNER}/images-2026.json"])
     assert len(family["items"]) == 2
     assert {item["ownerMemberId"] for item in family["items"]} == {OWNER, OTHER}
-    assert all(item["imageCount"] == 2 and item["groupSlug"] == "bubu-day" for item in family["items"])
+    assert all(item["imageCount"] == 2 and item["groupSlug"] == "garden-day" for item in family["items"])
     assert len(private["items"]) == 1
     assert private["items"][0]["visibility"] == "private"
     assert private["items"][0]["imageCount"] == 2
