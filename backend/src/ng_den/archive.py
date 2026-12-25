@@ -4,6 +4,10 @@ Reads paired Inbox bodies and sidecars, validates them, assigns or reuses a
 Content ID, writes the visibility partition, updates the yearly catalog and
 manifest, and only then deletes the Inbox copies. Failed items stay in Inbox
 and are recorded in ``/System/ingestion-state.json``.
+
+Images that share the same date folder, owner, visibility, and ``group.slug``
+are archived as one grouped post once every ``order`` from 1 to ``total`` is
+present. Incomplete groups stay in Inbox until the remaining images arrive.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from pydantic import ConfigDict, ValidationError
 from ng_den.ids import new_id
 from ng_den.ingest_validation import (
     ArticleMeta,
+    GroupInfo,
     ImageMeta,
     SubmissionError,
     validate_article_body,
@@ -92,6 +97,32 @@ class _ParsedName:
     filename: str
 
 
+@dataclass
+class _PreparedPair:
+    day: str
+    folder: str
+    parsed: _ParsedName
+    raw_meta: dict[str, Any]
+    meta: ArticleMeta | ImageMeta
+    source: str
+    visibility: str
+    owner_id: str
+    body_hash: str
+    key: str
+    created_at: datetime
+    kind: Literal["article", "image"]
+    article_text: str | None
+    derivatives: ImageDerivatives | None
+    body_path: str
+    meta_path: str
+
+    @property
+    def group(self) -> GroupInfo | None:
+        if isinstance(self.meta, ImageMeta):
+            return self.meta.group
+        return None
+
+
 class ArchiveJob:
     def __init__(
         self,
@@ -143,6 +174,7 @@ class ArchiveJob:
                     continue
                 bodies[parsed.basename] = item
 
+        groups: dict[tuple[str, str, str, str], list[_PreparedPair]] = {}
         for basename, body in sorted(bodies.items()):
             sidecar = sidecars.pop(basename, None)
             inbox_path = f"{folder}/{body.name}"
@@ -153,7 +185,20 @@ class ArchiveJob:
                 result.skipped.append({"path": inbox_path, "reason": "upload still settling"})
                 continue
             try:
-                outcome = await self._archive_pair(day, folder, body, sidecar, by_name, state)
+                prepared = await self._prepare_pair(day, folder, body, sidecar, by_name)
+            except SubmissionError as exc:
+                await self._record_error(state, result, inbox_path, exc.message)
+                continue
+            except OneDriveError as exc:
+                await self._record_error(state, result, inbox_path, exc.message)
+                continue
+            group = prepared.group
+            if group is not None:
+                key = (day, prepared.owner_id, prepared.visibility, group.slug)
+                groups.setdefault(key, []).append(prepared)
+                continue
+            try:
+                outcome = await self._commit_prepared(prepared, state)
             except SubmissionError as exc:
                 await self._record_error(state, result, inbox_path, exc.message)
                 continue
@@ -163,19 +208,37 @@ class ArchiveJob:
             bucket = result.reused if outcome["reused"] else result.archived
             bucket.append(outcome)
 
+        for key in sorted(groups):
+            members = groups[key]
+            if not _group_complete(members):
+                for member in members:
+                    result.skipped.append({"path": member.body_path, "reason": "incomplete image group"})
+                continue
+            try:
+                outcome = await self._archive_group(members, state)
+            except SubmissionError as exc:
+                for member in members:
+                    await self._record_error(state, result, member.body_path, exc.message)
+                continue
+            except OneDriveError as exc:
+                for member in members:
+                    await self._record_error(state, result, member.body_path, exc.message)
+                continue
+            bucket = result.reused if outcome["reused"] else result.archived
+            bucket.append(outcome)
+
         for basename, sidecar in sorted(sidecars.items()):
             path = f"{folder}/{sidecar.name}"
             await self._record_error(state, result, path, "sidecar has no matching body")
 
-    async def _archive_pair(
+    async def _prepare_pair(
         self,
         day: str,
         folder: str,
         body: DriveItem,
         sidecar: DriveItem,
         listed: dict[str, DriveItem],
-        state: dict[str, Any],
-    ) -> dict[str, Any]:
+    ) -> _PreparedPair:
         parsed = _parse_filename(body.name)
         if parsed is None:
             raise SubmissionError("filename does not match the Inbox naming rule")
@@ -222,62 +285,124 @@ class ArchiveJob:
         else:
             derivatives = build_image_derivatives(body_bytes)
 
-        existing_id = await self._reuse_content_id(kind, key, body_hash, state)
-        content_id = existing_id or new_id("art" if kind == "article" else "img")
+        return _PreparedPair(
+            day=day,
+            folder=folder,
+            parsed=parsed,
+            raw_meta=raw_meta,
+            meta=meta,
+            source=source,
+            visibility=visibility,
+            owner_id=owner_id,
+            body_hash=body_hash,
+            key=key,
+            created_at=created_at,
+            kind=kind,
+            article_text=article_text,
+            derivatives=derivatives,
+            body_path=body_path,
+            meta_path=meta_path,
+        )
+
+    async def _commit_prepared(self, prepared: _PreparedPair, state: dict[str, Any]) -> dict[str, Any]:
+        existing_id = await self._reuse_content_id(prepared.kind, prepared.key, prepared.body_hash, state)
+        content_id = existing_id or new_id("art" if prepared.kind == "article" else "img")
         reused = existing_id is not None
         now = datetime.now(TAIPEI_TZ).isoformat()
-        revision = 1
-        previous = state.get("items", {}).get(key)
-        if isinstance(previous, dict) and previous.get("contentId") == content_id:
-            revision = int(previous.get("revision") or 1)
+        revision = _revision_for(state, prepared.key, content_id)
 
-        if kind == "article":
-            assert article_text is not None
+        if prepared.kind == "article":
+            assert prepared.article_text is not None
             storage = await self._write_article(
-                content_id, visibility, owner_id, created_at, article_text, raw_meta, revision, now
+                content_id,
+                prepared.visibility,
+                prepared.owner_id,
+                prepared.created_at,
+                prepared.article_text,
+                prepared.raw_meta,
+                revision,
+                now,
             )
             catalog_item = _article_catalog_item(
-                content_id, raw_meta, meta, source, visibility, owner_id, created_at, now, revision, storage
+                content_id,
+                prepared.raw_meta,
+                prepared.meta,
+                prepared.source,
+                prepared.visibility,
+                prepared.owner_id,
+                prepared.created_at,
+                now,
+                revision,
+                storage,
             )
         else:
-            assert derivatives is not None
+            assert prepared.derivatives is not None
             storage = await self._write_image(
-                content_id, visibility, owner_id, created_at, derivatives, raw_meta, revision, now
+                content_id,
+                prepared.visibility,
+                prepared.owner_id,
+                prepared.created_at,
+                prepared.derivatives,
+                prepared.raw_meta,
+                revision,
+                now,
             )
             catalog_item = _image_catalog_item(
                 content_id,
-                raw_meta,
-                meta,
-                source,
-                visibility,
-                owner_id,
-                created_at,
+                prepared.raw_meta,
+                prepared.meta,
+                prepared.source,
+                prepared.visibility,
+                prepared.owner_id,
+                prepared.created_at,
                 now,
                 revision,
-                derivatives,
+                prepared.derivatives,
                 storage,
             )
 
         # Record the Content ID before the catalog write so a retry reuses it
         # instead of creating a second formal item. Inbox copies stay until
         # the catalog update below succeeds.
-        state.setdefault("items", {})[key] = {
-            "contentId": content_id,
-            "inboxPath": body_path,
-            "archivedAt": now,
-            "revision": revision,
-            "bodySha256": body_hash,
-        }
-        await self._upsert_catalog(kind, visibility, owner_id, created_at.year, catalog_item)
-        state["errors"] = [
-            err for err in state.get("errors", []) if err.get("inboxPath") not in {body_path, meta_path}
-        ]
-        await self._delete_inbox(body_path, meta_path)
+        _record_item(state, prepared, content_id, now, revision)
+        await self._upsert_catalog(
+            prepared.kind, prepared.visibility, prepared.owner_id, prepared.created_at.year, catalog_item
+        )
+        _clear_errors(state, {prepared.body_path, prepared.meta_path})
+        await self._delete_inbox(prepared.body_path, prepared.meta_path)
         return {
             "contentId": content_id,
-            "kind": kind,
-            "visibility": visibility,
-            "inboxPath": body_path,
+            "kind": prepared.kind,
+            "visibility": prepared.visibility,
+            "inboxPath": prepared.body_path,
+            "reused": reused,
+        }
+
+    async def _archive_group(self, members: list[_PreparedPair], state: dict[str, Any]) -> dict[str, Any]:
+        ordered = sorted(members, key=lambda member: member.group.order if member.group else 0)
+        cover = ordered[0]
+        existing_id = _reuse_group_content_id(ordered, state)
+        content_id = existing_id or new_id("img")
+        reused = existing_id is not None
+        now = datetime.now(TAIPEI_TZ).isoformat()
+        revision = 1
+        for member in ordered:
+            revision = max(revision, _revision_for(state, member.key, content_id))
+
+        storage = await self._write_group(content_id, ordered, revision, now)
+        catalog_item = _group_catalog_item(content_id, ordered, now, revision, storage)
+        for member in ordered:
+            _record_item(state, member, content_id, now, revision)
+        await self._upsert_catalog("image", cover.visibility, cover.owner_id, cover.created_at.year, catalog_item)
+        inbox_paths = {path for member in ordered for path in (member.body_path, member.meta_path)}
+        _clear_errors(state, inbox_paths)
+        for member in ordered:
+            await self._delete_inbox(member.body_path, member.meta_path)
+        return {
+            "contentId": content_id,
+            "kind": "image",
+            "visibility": cover.visibility,
+            "inboxPath": cover.body_path,
             "reused": reused,
         }
 
@@ -360,6 +485,85 @@ class ArchiveJob:
                     "bytes": len(derivatives.original),
                 },
             },
+        }
+
+    async def _write_group(
+        self,
+        content_id: str,
+        members: list[_PreparedPair],
+        revision: int,
+        updated_at: str,
+    ) -> dict[str, Any]:
+        cover = members[0]
+        parent = _content_folder(self.root, cover.visibility, cover.owner_id, "Images", cover.created_at)
+        folder = f"{parent}/{content_id}"
+        folder_item = await self.adapter.ensure_folder_path(folder)
+        image_entries: list[dict[str, Any]] = []
+        cover_variants: dict[str, Any] | None = None
+
+        for member in members:
+            assert member.group is not None
+            assert member.derivatives is not None
+            sub = f"{folder}/{member.group.order:02d}"
+            await self.adapter.ensure_folder_path(sub)
+            derivatives = member.derivatives
+            original_name = f"original.{derivatives.original_ext}"
+            original = await self._put_bytes(
+                f"{sub}/{original_name}",
+                derivatives.original,
+                _image_content_type(derivatives.original_ext),
+            )
+            display = await self._put_bytes(f"{sub}/display.webp", derivatives.display, "image/webp")
+            thumb = await self._put_bytes(f"{sub}/thumb.webp", derivatives.thumb, "image/webp")
+            variants = {
+                "thumb": {
+                    "itemId": thumb.id,
+                    "eTag": thumb.e_tag,
+                    "width": derivatives.thumb_width,
+                    "height": derivatives.thumb_height,
+                    "bytes": len(derivatives.thumb),
+                },
+                "display": {
+                    "itemId": display.id,
+                    "eTag": display.e_tag,
+                    "width": derivatives.display_width,
+                    "height": derivatives.display_height,
+                    "bytes": len(derivatives.display),
+                },
+                "original": {
+                    "itemId": original.id,
+                    "eTag": original.e_tag,
+                    "width": derivatives.width,
+                    "height": derivatives.height,
+                    "bytes": len(derivatives.original),
+                },
+            }
+            if cover_variants is None:
+                cover_variants = variants
+            image_entries.append(
+                {
+                    "order": member.group.order,
+                    "title": member.meta.title,
+                    "caption": getattr(member.meta, "caption", member.raw_meta.get("caption")),
+                    "alt": getattr(member.meta, "alt", member.raw_meta.get("alt")),
+                    "width": derivatives.width,
+                    "height": derivatives.height,
+                    "dominantColor": derivatives.dominant_color,
+                    "blurhash": derivatives.blurhash,
+                    "variants": variants,
+                }
+            )
+
+        archived_meta = _group_archived_meta(members, content_id, revision, updated_at)
+        meta_item = await self._put_json(f"{folder}/meta.json", archived_meta)
+        assert cover_variants is not None
+        return {
+            "provider": "onedrive",
+            "driveId": await self._drive(),
+            "folderItemId": folder_item.id,
+            "meta": {"itemId": meta_item.id, "eTag": meta_item.e_tag},
+            "variants": cover_variants,
+            "images": image_entries,
         }
 
     async def _upsert_catalog(
@@ -808,6 +1012,124 @@ def _image_catalog_item(
     if isinstance(raw.get("group"), dict):
         item["group"] = raw["group"]
     return item
+
+
+def _group_catalog_item(
+    content_id: str,
+    members: list[_PreparedPair],
+    updated_at: str,
+    revision: int,
+    storage: dict[str, Any],
+) -> dict[str, Any]:
+    cover = members[0]
+    assert cover.derivatives is not None
+    assert cover.group is not None
+    item = _image_catalog_item(
+        content_id,
+        cover.raw_meta,
+        cover.meta,
+        cover.source,
+        cover.visibility,
+        cover.owner_id,
+        cover.created_at,
+        updated_at,
+        revision,
+        cover.derivatives,
+        storage,
+    )
+    item["imageCount"] = len(members)
+    item["groupSlug"] = cover.group.slug
+    item["tags"] = _merged_tags(members)
+    item["group"] = {"slug": cover.group.slug, "order": 1, "total": cover.group.total}
+    return item
+
+
+def _group_archived_meta(
+    members: list[_PreparedPair], content_id: str, revision: int, updated_at: str
+) -> dict[str, Any]:
+    cover = members[0]
+    assert cover.group is not None
+    archived = _archived_meta(cover.raw_meta, content_id, revision, updated_at, cover.created_at)
+    archived["tags"] = _merged_tags(members)
+    archived["imageCount"] = len(members)
+    archived["group"] = {"slug": cover.group.slug, "order": 1, "total": cover.group.total}
+    images: list[dict[str, Any]] = []
+    for member in members:
+        assert member.group is not None
+        assert member.derivatives is not None
+        entry: dict[str, Any] = {
+            "order": member.group.order,
+            "title": member.meta.title,
+            "caption": getattr(member.meta, "caption", member.raw_meta.get("caption")),
+            "alt": getattr(member.meta, "alt", member.raw_meta.get("alt")),
+            "tags": list(member.meta.tags),
+            "width": member.derivatives.width,
+            "height": member.derivatives.height,
+            "dominantColor": member.derivatives.dominant_color,
+            "blurhash": member.derivatives.blurhash,
+        }
+        description = getattr(member.meta, "description", None)
+        if isinstance(description, str) and description:
+            entry["description"] = description
+        images.append(entry)
+    archived["images"] = images
+    return archived
+
+
+def _merged_tags(members: list[_PreparedPair]) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for member in members:
+        for tag in member.meta.tags:
+            key = tag.casefold()
+            if key not in seen:
+                seen.add(key)
+                merged.append(tag)
+    return merged
+
+
+def _group_complete(members: list[_PreparedPair]) -> bool:
+    groups = [member.group for member in members if member.group is not None]
+    if len(groups) != len(members) or not groups:
+        return False
+    totals = {group.total for group in groups}
+    if len(totals) != 1:
+        return False
+    total = next(iter(totals))
+    orders = [group.order for group in groups]
+    return len(orders) == total and set(orders) == set(range(1, total + 1))
+
+
+def _reuse_group_content_id(members: list[_PreparedPair], state: dict[str, Any]) -> str | None:
+    items = state.get("items", {})
+    for member in members:
+        recorded = items.get(member.key)
+        if isinstance(recorded, dict) and isinstance(recorded.get("contentId"), str):
+            return recorded["contentId"]
+    return None
+
+
+def _revision_for(state: dict[str, Any], key: str, content_id: str) -> int:
+    previous = state.get("items", {}).get(key)
+    if isinstance(previous, dict) and previous.get("contentId") == content_id:
+        return int(previous.get("revision") or 1)
+    return 1
+
+
+def _record_item(
+    state: dict[str, Any], prepared: _PreparedPair, content_id: str, archived_at: str, revision: int
+) -> None:
+    state.setdefault("items", {})[prepared.key] = {
+        "contentId": content_id,
+        "inboxPath": prepared.body_path,
+        "archivedAt": archived_at,
+        "revision": revision,
+        "bodySha256": prepared.body_hash,
+    }
+
+
+def _clear_errors(state: dict[str, Any], inbox_paths: set[str]) -> None:
+    state["errors"] = [err for err in state.get("errors", []) if err.get("inboxPath") not in inbox_paths]
 
 
 def _article_body_path(root: str, item: dict[str, Any], content_id: str) -> str | None:
