@@ -51,6 +51,17 @@ class Settings(BaseSettings):
     archive_after_ingest: bool = True
     archive_min_age_sec: float = 15.0
 
+    # Family member login. JWT_SECRET must be set locally or in Secret Manager.
+    jwt_secret: str = ""
+    jwt_access_ttl_sec: int = 900
+    jwt_refresh_ttl_sec: int = 2_592_000
+    member_cache_ttl_sec: float = 60.0
+    login_max_failures: int = 5
+    login_lock_sec: int = 900
+    login_ip_limit_per_min: int = 10
+    interaction_write_limit_per_min: int = 30
+    interaction_summary_cache_ttl_sec: float = 10.0
+
     @property
     def is_configured(self) -> bool:
         return bool(self.ms_client_id and self.ms_client_secret)
