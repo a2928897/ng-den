@@ -117,6 +117,9 @@ def settings(tmp_path: Path) -> Settings:
         ms_redirect_uri="http://localhost:8000/api/v1/auth/onedrive/callback",
         onedrive_root="/ng-den",
         onedrive_token_file=tmp_path / ".onedrive-token.json",
+        archive_watch_enabled=False,
+        archive_after_ingest=False,
+        archive_min_age_sec=0,
     )
 
 

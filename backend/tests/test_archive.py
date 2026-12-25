@@ -25,6 +25,8 @@ class FakeArchiveGraph:
         self.files: dict[str, bytes] = {}
         self.folders: set[str] = set()
         self.fail_paths: set[str] = set()
+        self.modified: dict[str, str] = {}
+        self.delta_status: int | None = None
         self._ids: dict[str, str] = {}
         self._seq = 0
         for folder in (
@@ -58,6 +60,28 @@ class FakeArchiveGraph:
             )
         if url.endswith("/v1.0/me/drive"):
             return httpx.Response(200, json={"id": "drive-1", "name": "OneDrive", "quota": {}})
+
+        if ":/delta" in url or "/root/delta" in url or "deltatoken=" in url:
+            if self.delta_status:
+                status = self.delta_status
+                self.delta_status = None
+                return httpx.Response(status, json={"error": {"code": "resyncRequired"}})
+            inbox_prefix = f"{ROOT}/Inbox/"
+            items = []
+            for path, data in self.files.items():
+                if path.startswith(inbox_prefix):
+                    items.append(self._item(path, folder=False))
+            token = "token-2" if "deltatoken=" in url else "token-1"
+            return httpx.Response(
+                200,
+                json={
+                    "value": items,
+                    "@odata.deltaLink": (
+                        "https://graph.microsoft.com/v1.0/me/drive/root:/ng-den/Inbox:/delta"
+                        f"?$deltatoken={token}"
+                    ),
+                },
+            )
 
         path = _path_from_url(url)
         if path is None:
@@ -129,6 +153,7 @@ class FakeArchiveGraph:
             "name": path.rsplit("/", 1)[-1],
             "eTag": f'"etag-{item_id}"',
             "size": 0 if folder else len(self.files.get(path, b"")),
+            "lastModifiedDateTime": self.modified.get(path, "2026-12-01T00:00:00Z"),
         }
         if folder:
             payload["folder"] = {}
@@ -409,3 +434,25 @@ async def test_rerun_does_not_create_a_second_article(settings, token_store):
     digest = hashlib.sha256(b"# Once\n").hexdigest()
     state = json.loads(graph.files[f"{ROOT}/System/ingestion-state.json"])
     assert any(key.endswith(digest) for key in state["items"])
+
+
+async def test_fresh_upload_waits_until_size_settles(settings, token_store):
+    from datetime import datetime, timezone
+
+    graph = FakeArchiveGraph()
+    name = "muse--shaolin--private--still-uploading"
+    graph.folders.add(f"{ROOT}/Inbox/2026-12-18")
+    body_path = f"{ROOT}/Inbox/2026-12-18/{name}.md"
+    meta_path = f"{ROOT}/Inbox/2026-12-18/{name}.meta.json"
+    graph.put(body_path, "# Partial\n")
+    graph.put(meta_path, _sidecar(title="Still uploading"))
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    graph.modified[body_path] = now
+    graph.modified[meta_path] = now
+
+    result = await ArchiveJob(_adapter(settings, token_store, graph), ROOT, min_age_seconds=60).run()
+
+    assert result.archived == []
+    assert result.skipped
+    assert body_path in graph.files
+    assert meta_path in graph.files
