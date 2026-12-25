@@ -37,9 +37,15 @@ class Settings(BaseSettings):
     gcp_refresh_token_secret_id: str = "ai-ebook-onedrive-refresh-token"
 
     # Service surface:
-    # - "full": all routes (local dev / private Cloud Run)
+    # - "full": family reader + ingest + owner routes (local dev / private Cloud Run)
     # - "ingest": /health + /api/v1/ingest/* only (public Ingestion Gateway)
     app_mode: Literal["full", "ingest"] = "full"
+
+    # Owner-only OneDrive / OAuth / inbox-sync credential. Not a family member JWT.
+    # Empty means owner routes fail closed (503) until the key is set.
+    owner_api_key: str = ""
+    # PoC smoke-test routes (list, delta, poc-file, ensure-structure) stay off unless enabled.
+    enable_poc_routes: bool = False
     ingest_rate_limit_per_min: int = 30
     ingest_rate_limit_per_hour: int = 200
     ingest_registry_ttl_sec: float = 60.0

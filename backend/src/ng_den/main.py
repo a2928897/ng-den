@@ -4,14 +4,17 @@ Run locally (from ``backend/``)::
 
     uv run uvicorn ng_den.main:app --port 8000
 
-Then open http://localhost:8000/api/v1/auth/onedrive/login in a browser
-to connect the owner's OneDrive, and use the ``/api/v1/onedrive/*``
-endpoints as a Postman-style smoke test surface.
+Owner OneDrive / OAuth / inbox-sync routes require ``OWNER_API_KEY``
+(``X-Owner-Key`` or ``Authorization: Bearer``). A family member JWT is
+not accepted. PoC smoke-test routes stay off unless ``ENABLE_POC_ROUTES``
+is true, and still require the owner key.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 from contextlib import asynccontextmanager
 
 import httpx
@@ -49,6 +52,40 @@ class PocFileWrite(BaseModel):
     name: str
     content: str
     ifMatch: str | None = None
+
+
+OWNER_KEY_HEADER = "x-owner-key"
+OWNER_AUTH_REQUIRED = "需要擁有者授權"
+OWNER_AUTH_UNCONFIGURED = "Owner authorization is not configured"
+
+
+def _keys_match(provided: str, expected: str) -> bool:
+    return hmac.compare_digest(
+        hashlib.sha256(provided.encode("utf-8")).digest(),
+        hashlib.sha256(expected.encode("utf-8")).digest(),
+    )
+
+
+def _owner_credential(request: Request) -> str | None:
+    header_key = request.headers.get(OWNER_KEY_HEADER)
+    if header_key and header_key.strip():
+        return header_key.strip()
+    authorization = request.headers.get("authorization")
+    if not authorization:
+        return None
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return None
+    return token.strip()
+
+
+def _require_owner(settings: Settings, request: Request) -> None:
+    expected = settings.owner_api_key
+    if not expected:
+        raise HTTPException(status_code=503, detail=OWNER_AUTH_UNCONFIGURED)
+    provided = _owner_credential(request)
+    if provided is None or not _keys_match(provided, expected):
+        raise HTTPException(status_code=401, detail=OWNER_AUTH_REQUIRED)
 
 
 def _require_configured(settings: Settings) -> None:
@@ -150,7 +187,16 @@ def create_app(
             if own_client:
                 await client.aclose()
 
-    app = FastAPI(title="ng-den Backend", version="0.1.0", lifespan=lifespan)
+    # Public ingest must not advertise its route list to anonymous callers.
+    docs_enabled = settings.app_mode != "ingest"
+    app = FastAPI(
+        title="ng-den Backend",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
+    )
     app.state.settings = settings
     app.state.auth = auth
     app.state.adapter = adapter
@@ -198,12 +244,14 @@ def create_app(
 
     # -- owner OneDrive OAuth --------------------------------------------
     @app.get("/api/v1/auth/onedrive/login-url")
-    async def login_url() -> dict:
+    async def login_url(request: Request) -> dict:
+        _require_owner(settings, request)
         _require_configured(settings)
         return {"authorizeUrl": auth.create_authorize_url()}
 
     @app.get("/api/v1/auth/onedrive/login")
-    async def login() -> RedirectResponse:
+    async def login(request: Request) -> RedirectResponse:
+        _require_owner(settings, request)
         _require_configured(settings)
         return RedirectResponse(auth.create_authorize_url(), status_code=307)
 
@@ -214,11 +262,13 @@ def create_app(
         error: str | None = None,
         error_description: str | None = None,
     ) -> dict:
+        # Microsoft redirects the browser here, so the owner key cannot be sent.
+        # Only a flow started by an owner-authenticated login-url/login is accepted.
         if error:
             raise HTTPException(status_code=400, detail=f"{error}: {error_description or ''}".strip())
         if not code:
             raise HTTPException(status_code=400, detail="Missing authorization code")
-        if auth._state is not None and not auth.verify_state(state):
+        if not auth.verify_state(state):
             raise HTTPException(status_code=400, detail="Invalid OAuth state")
         _require_configured(settings)
         try:
@@ -227,14 +277,16 @@ def create_app(
             raise _graph_error(exc) from exc
 
     @app.post("/api/v1/auth/onedrive/disconnect")
-    async def disconnect() -> dict:
+    async def disconnect(request: Request) -> dict:
+        _require_owner(settings, request)
         store.clear()
         auth._access_token = None
         return {"connected": False}
 
-    # -- OneDrive PoC surface --------------------------------------------
+    # -- owner OneDrive status / inbox sync -------------------------------
     @app.get("/api/v1/onedrive/status")
-    async def status() -> dict:
+    async def status(request: Request) -> dict:
+        _require_owner(settings, request)
         base = {
             "configured": settings.is_configured,
             "root": settings.normalized_root,
@@ -253,65 +305,10 @@ def create_app(
             raise _graph_error(exc) from exc
         return {**base, "connected": True, "me": me, "drive": drive}
 
-    @app.post("/api/v1/onedrive/ensure-structure")
-    async def ensure_structure() -> dict:
-        _require_configured(settings)
-        root = settings.normalized_root
-        try:
-            created_root = await adapter.ensure_folder(root)
-            folders = []
-            for name in ROOT_SUBFOLDERS:
-                item = await adapter.ensure_folder(f"{root}/{name}")
-                folders.append(item.to_dict())
-        except OneDriveError as exc:
-            raise _graph_error(exc) from exc
-        return {"root": created_root.to_dict(), "folders": folders}
-
-    @app.get("/api/v1/onedrive/list")
-    async def list_items(path: str = Query(default="/ng-den")) -> dict:
-        _require_configured(settings)
-        try:
-            items = await adapter.list_children(path)
-        except OneDriveError as exc:
-            raise _graph_error(exc) from exc
-        return {"path": path, "items": [item.to_dict() for item in items]}
-
-    @app.put("/api/v1/onedrive/poc-file")
-    async def write_poc_file(body: PocFileWrite) -> dict:
-        """Write a text file under ``{root}/_poc/`` (PoC scratch area only)."""
-        _require_configured(settings)
-        if "/" in body.name or body.name in ("", ".", ".."):
-            raise HTTPException(status_code=400, detail="name must be a plain file name")
-        path = f"{settings.normalized_root}/_poc/{body.name}"
-        try:
-            item = await adapter.upload_text(path, body.content, if_match=body.ifMatch)
-        except OneDriveError as exc:
-            raise _graph_error(exc) from exc
-        return item.to_dict()
-
-    @app.get("/api/v1/onedrive/poc-file")
-    async def read_poc_file(name: str = Query(min_length=1)) -> dict:
-        _require_configured(settings)
-        if "/" in name:
-            raise HTTPException(status_code=400, detail="name must be a plain file name")
-        path = f"{settings.normalized_root}/_poc/{name}"
-        try:
-            content = await adapter.download_text(path)
-        except OneDriveError as exc:
-            raise _graph_error(exc) from exc
-        return {"path": path, "content": content}
-
-    @app.get("/api/v1/onedrive/delta")
-    async def delta(path: str = Query(default="/")) -> dict:
-        _require_configured(settings)
-        try:
-            return await adapter.delta(path)
-        except OneDriveError as exc:
-            raise _graph_error(exc) from exc
-
     @app.post("/api/v1/system/inbox-sync")
-    async def inbox_sync_now() -> dict:
-        """Detect Inbox changes and archive ready items. Private full-mode only."""
+    async def inbox_sync_now(request: Request) -> dict:
+        """Detect Inbox changes and archive ready items. Owner full-mode only."""
+        _require_owner(settings, request)
         _require_configured(settings)
         if not store.has_token:
             raise HTTPException(status_code=401, detail="OneDrive is not connected")
@@ -322,6 +319,70 @@ def create_app(
         except OneDriveError as exc:
             raise _graph_error(exc) from exc
         return result.to_dict()
+
+    # -- OneDrive PoC surface (off unless ENABLE_POC_ROUTES) --------------
+    if settings.enable_poc_routes:
+
+        @app.post("/api/v1/onedrive/ensure-structure")
+        async def ensure_structure(request: Request) -> dict:
+            _require_owner(settings, request)
+            _require_configured(settings)
+            root = settings.normalized_root
+            try:
+                created_root = await adapter.ensure_folder(root)
+                folders = []
+                for name in ROOT_SUBFOLDERS:
+                    item = await adapter.ensure_folder(f"{root}/{name}")
+                    folders.append(item.to_dict())
+            except OneDriveError as exc:
+                raise _graph_error(exc) from exc
+            return {"root": created_root.to_dict(), "folders": folders}
+
+        @app.get("/api/v1/onedrive/list")
+        async def list_items(request: Request, path: str = Query(default="/ng-den")) -> dict:
+            _require_owner(settings, request)
+            _require_configured(settings)
+            try:
+                items = await adapter.list_children(path)
+            except OneDriveError as exc:
+                raise _graph_error(exc) from exc
+            return {"path": path, "items": [item.to_dict() for item in items]}
+
+        @app.put("/api/v1/onedrive/poc-file")
+        async def write_poc_file(body: PocFileWrite, request: Request) -> dict:
+            """Write a text file under ``{root}/_poc/`` (PoC scratch area only)."""
+            _require_owner(settings, request)
+            _require_configured(settings)
+            if "/" in body.name or body.name in ("", ".", ".."):
+                raise HTTPException(status_code=400, detail="name must be a plain file name")
+            path = f"{settings.normalized_root}/_poc/{body.name}"
+            try:
+                item = await adapter.upload_text(path, body.content, if_match=body.ifMatch)
+            except OneDriveError as exc:
+                raise _graph_error(exc) from exc
+            return item.to_dict()
+
+        @app.get("/api/v1/onedrive/poc-file")
+        async def read_poc_file(request: Request, name: str = Query(min_length=1)) -> dict:
+            _require_owner(settings, request)
+            _require_configured(settings)
+            if "/" in name:
+                raise HTTPException(status_code=400, detail="name must be a plain file name")
+            path = f"{settings.normalized_root}/_poc/{name}"
+            try:
+                content = await adapter.download_text(path)
+            except OneDriveError as exc:
+                raise _graph_error(exc) from exc
+            return {"path": path, "content": content}
+
+        @app.get("/api/v1/onedrive/delta")
+        async def delta(request: Request, path: str = Query(default="/")) -> dict:
+            _require_owner(settings, request)
+            _require_configured(settings)
+            try:
+                return await adapter.delta(path)
+            except OneDriveError as exc:
+                raise _graph_error(exc) from exc
 
     return app
 

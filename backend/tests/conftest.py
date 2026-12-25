@@ -121,9 +121,14 @@ def settings(tmp_path: Path) -> Settings:
         archive_after_ingest=False,
         archive_min_age_sec=0,
         jwt_secret="test-jwt-secret-not-for-production",
+        owner_api_key="test-owner-api-key-not-for-production",
+        enable_poc_routes=False,
         member_cache_ttl_sec=0,
         interaction_summary_cache_ttl_sec=0,
     )
+
+
+OWNER_HEADERS = {"X-Owner-Key": "test-owner-api-key-not-for-production"}
 
 
 @pytest.fixture

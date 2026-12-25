@@ -18,6 +18,7 @@
 > 12. **組圖合併歸檔（2026-12-25）**：同一日期、同一擁有者、同一 `visibility`、同一 `group.slug` 的圖片，在 `order` 全部到齊後合併為一篇組圖貼文；未到齊的組圖留在 `/Inbox`（3.1.3）
 > 13. **閱讀器響應式版面（2026-12-25）**：閱讀器 UI 必須具備良好的響應式版面。手機是主要畫面；平板直向與桌面也必須正確顯示。版面依視窗寬度與 Material 3 斷點切換（8.10）
 > 14. **本機密鑰（2026-12-25）**：`backend/.env` 與 `backend/.onedrive-token.json` 只存在本機 Windows 檢出，不可提交或推送。Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token。需要這些本機值時必須在本機工作；雲端 Agent 讀不到這些檔案。`backend/.env.example` 只列出變數名稱（見 9.1 與 `.cursor/rules/local-secrets.mdc`）
+> 15. **擁有者路由由後端拒絕（2026-12-26）**：完整模式的 OneDrive／OAuth／inbox-sync／PoC 路由必須由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入 JWT 不能列出、寫入或中斷 OneDrive，也不能觸發 inbox sync。PoC 路由預設關閉。投遞模式對這些路由維持 404。公開投遞服務不對匿名呼叫者提供 `/docs`、`/redoc`、`/openapi.json`。
 
 ## 核心定位
 
@@ -669,6 +670,7 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
 
 - 權限檢查**只在 Backend 執行**；前端依角色隱藏按鈕只是體驗優化，不是安全機制
 - owner 只有一位，即 OneDrive 擁有者；owner 登入 App 同樣使用平台帳號密碼，與其 Microsoft 帳號無關
+- OneDrive 授權、列出／寫入 OneDrive、中斷連線與 inbox sync 屬於擁有者操作。Backend 必須拒絕未持有擁有者憑證的呼叫；家人登入 JWT（含 owner 角色）不能當作該憑證。這項拒絕必須在應用層完成，不能只靠 Cloud Run IAM
 
 #### 帳號開通流程（第一版：命令列工具）
 
@@ -1054,8 +1056,12 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 | Delta Query 與 eTag 條件寫入 | P1 |
 
 特別注意：
-- 不應將 Graph Token、JWT 簽章金鑰或 AI API Key 放在 Angular 前端；前端只持有成員自己的 Access／Refresh Token
-- 除健康檢查外，所有 API（含 Catalog 與圖片）都需要成員登入
+- 不應將 Graph Token、JWT 簽章金鑰、擁有者操作金鑰或 AI API Key 放在 Angular 前端；前端只持有成員自己的 Access／Refresh Token
+- 除健康檢查、登入與更新 Token 外，閱讀器 API（含 Catalog 與圖片）都需要成員登入
+- 投遞 API 只接受投遞金鑰；成員 JWT 不能當投遞金鑰使用
+- 完整模式的 OneDrive／OAuth／inbox-sync／PoC 路由必須由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入不能列出、寫入或中斷 OneDrive，也不能觸發 inbox sync。PoC 路由預設關閉
+- 投遞模式不掛上述擁有者路由，呼叫時回 404。公開投遞服務不對匿名呼叫者提供 API 說明頁
+- 未知帳號登入只回通用錯誤，不透露帳號是否存在
 - Cloud Run 容器本地檔案不能當成永久狀態儲存
 - 必須為 Token 失效設計恢復機制
 - 個人帳號的 Graph 權限與無人值守行為需實際 PoC 驗證
@@ -1243,6 +1249,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 組圖依同一日期、擁有者、`visibility` 與 `group.slug` 合併為一篇貼文；每一個 `order` 到齊才歸檔，未到齊留在 `/Inbox`（2026-12-25）
 - 閱讀器 UI 必須具備良好響應式版面：手機為主要畫面，平板直向與桌面也必須正確顯示；版面依視窗寬度與 Material 3 斷點切換（2026-12-25）
 - 本機密鑰只存在本機 Windows 檢出：`backend/.env` 與 `backend/.onedrive-token.json` 不可提交或推送；Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token；需要本機值時在本機工作；`backend/.env.example` 只列出變數名稱（2026-12-25）
+- 擁有者 OneDrive／OAuth／inbox-sync／PoC 路由由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入 JWT 不能操作這些路由。PoC 路由預設關閉（2026-12-26）
 - AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
 
 ### 已選定方向，但仍需技術驗證
