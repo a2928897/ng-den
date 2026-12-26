@@ -34,6 +34,7 @@
 > 28. **首頁只顯示最新文章與圖片（2026-12-26）**：首頁文章只顯示最新 3 篇，圖片只顯示最新 6 張卡片。同一組圖只算一張卡片。日期順序沿用首頁既有的最新在前（8.13）。
 > 29. **圖片短標題與上傳日期（2026-12-26）**：讀者看到的圖片標題只顯示簡短標題。若保存的標題重複了說明（含截斷後的說明前綴，如海倫、秋樺每日圖文），顯示時去掉重複部分，說明仍留在內文。蛋黃與噗噗這類標題與內文本來就分開的圖片，保留原本短標題。上傳日期以小字顯示在標題右下角。不改寫已歸檔的 OneDrive 檔案（8.14）。
 > 30. **圖片詳情本機快取（2026-12-26）**：閱讀器把已成功載入的圖片詳情留在同一個工作階段的記憶體裡。再次打開同一張圖或同一組圖時，若詳情已在快取中，立即顯示檢視畫面，不再進入載入狀態。第一次打開、快取裡沒有該詳情時，仍可顯示載入。圖片存取仍由 Backend 檢查（8.12）。
+> 31. **歸檔跨行程鎖定與冪等（2026-12-26）**：同一組 Inbox 來源檔只能寫成一篇正式貼文。兩個歸檔行程（本機、完整模式監看、投遞後歸檔）重疊時，必須以 OneDrive 上的跨行程鎖串行處理；同一來源檔若已歸檔，沿用既有 Content ID，不得再新增 Catalog 項目或第二份內容資料夾（3.1.2、4.2、10.2）。
 
 ## 核心定位
 
@@ -165,6 +166,8 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 - **Muse 投遞閘道**：成功寫入 `/Inbox` 後，同一流程接著執行 Inbox 歸檔
 - **直接寫入 `/Inbox` 的檔案**（例如 Grok Bot 以原生 OneDrive 連線寫入）：由 Backend 監看偵測後歸檔
 - **組圖**：未到齊時等待整組到齊，不提前歸檔（見 3.1.3）
+- **跨行程鎖定**：歸檔開始前必須取得 OneDrive `/System/archive.lock`。本機行程內的鎖不夠；完整模式監看、投遞後歸檔與手動 `archive` 可能同時跑。鎖逾時後可被接手，結束時釋放。
+- **同一來源只寫一次**：同一組來源檔若已寫入 `/Content` 與 Catalog，後來的歸檔沿用既有 Content ID，不新增第二篇貼文。
 
 歸檔失敗的項目保留在 `/Inbox`，待下次同步重試。清理 `/Inbox` 仍只在內容已寫入 `/Content` 且 Catalog 更新成功後進行。
 
@@ -289,6 +292,7 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 - 內容權限以 sidecar／Catalog 的 `visibility`＋`ownerMemberId` 為準（檔名權限段僅供辨識）；`private` 歸入 `/Content/Private/{memberId}` 與 `/Catalog/private/{memberId}`，`family` 歸入 `/Content/Family` 與 `/Catalog/family`；未宣告預設 `private`，擁有者亦不得檢視他人私人內容
 - 同一路徑若可能被重複提交，檔名應包含穩定 Content ID 或日期＋slug，避免無意義的重複檔
 - Backend 更新 Catalog、UserData、System 時使用 OneDrive `eTag`／`If-Match`，衝突時重新讀取、重新套用操作後再寫入
+- Inbox 歸檔必須跨行程互斥：以 `/System/archive.lock` 串行兩個以上的歸檔寫入者。同一來源檔已歸檔時沿用既有 Content ID，不得因重疊執行再寫一篇 Catalog 項目
 - 未完成上傳的檔案不得進入 Catalog；Backend 應以檔案大小穩定、必要 sidecar Metadata 齊全作為可處理條件
 - `/Inbox` 項目僅在內容已寫入 `/Content` 且 Catalog 更新成功後才清理
 - 互動資料**依內容分檔**（一張圖片一個互動檔），把衝突範圍縮小到「同一張圖片被多位成員同時操作」
@@ -1150,7 +1154,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 同步的對象是 **OneDrive 檔案、JSON Catalog 與互動資料**。
 
 - **10.1 增量同步**：平常只處理 OneDrive Delta Query 回報的新增、修改、刪除，避免每天重新掃描整個資料倉儲。Delta Token 保存在 `/System/delta-token.json`。若 Delta Token 失效，再退回較大範圍的資料夾掃描。
-- **10.2 Idempotency**：同一個 OneDrive `itemId` 在相同 `eTag` 下重複處理，也不應產生重複文章或重複 Catalog 項目。Content ID 保持穩定；內容變更時更新既有項目，而不是新增一筆。互動寫入以 `opId` 判斷是否已處理。
+- **10.2 Idempotency**：同一個 OneDrive `itemId` 在相同 `eTag` 下重複處理，也不應產生重複文章或重複 Catalog 項目。Content ID 保持穩定；內容變更時更新既有項目，而不是新增一筆。同一組 Inbox 來源檔即使被兩個歸檔行程重疊處理，也只能留下一篇正式貼文；後來的寫入沿用既有 Content ID。互動寫入以 `opId` 判斷是否已處理。
 - **10.3 Recovery**：同步中途失敗時，不應遺失 `/Inbox` 或 `/Content` 中的原始資料、可重新執行、不應產生不一致的 Catalog。失敗項目保留在待處理狀態，待下次同步重試。Manifest 仍最後更新。
 - **10.4 Reconciliation**：定期驗證 **OneDrive `/Content` 實際檔案與 Catalog 索引是否一致**、**互動摘要與互動檔是否一致**，並檢查 `/Inbox` 是否有逾期未處理項目。不需每天全量掃描，可從最近 Delta 變更與失敗項目開始。必要時可由 `/Content` 重建 Catalog、由互動檔重建摘要。
 
@@ -1339,6 +1343,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 首頁文章只顯示最新 3 篇，圖片只顯示最新 6 張卡片；同一組圖只算一張卡片。日期順序沿用首頁既有的最新在前（2026-12-26）
 - 圖片標題只顯示簡短標題。海倫、秋樺若把說明寫進標題，顯示時去掉重複部分；蛋黃與噗噗維持原本分開的短標題。上傳日期以小字顯示在標題右下角。不改寫已歸檔檔案（2026-12-26）
 - 再次打開已快取的圖片或組圖時立即顯示檢視畫面，不再進入載入狀態。第一次打開且尚無快取時仍可載入。圖片存取仍由 Backend 檢查（2026-12-26）
+- 同一組 Inbox 來源檔只能歸檔成一篇正式貼文。兩個歸檔行程重疊時以 OneDrive 跨行程鎖串行，並沿用既有 Content ID，不得再寫第二份 Catalog 項目或內容資料夾（2026-12-26）
 - AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
 
 ### 已選定方向，但仍需技術驗證
