@@ -129,6 +129,40 @@ def _put_article(graph: FakeFamilyGraph, *, visibility: str, owner: str, slug: s
     )
 
 
+def _put_grouped_image(
+    graph: FakeFamilyGraph,
+    *,
+    visibility: str,
+    owner: str,
+    slug: str,
+    handle: str,
+    order: int,
+    total: int = 2,
+    group_slug: str = "shared-private-group",
+) -> None:
+    name = f"muse--{handle}--{visibility}--{slug}"
+    graph.folders.add(f"{ROOT}/Inbox/2026-12-24")
+    graph.put(f"{ROOT}/Inbox/2026-12-24/{name}.png", _png())
+    payload = {
+        "schemaVersion": 1,
+        "title": f"{slug}-{order}",
+        "caption": "A caption.",
+        "alt": "Alt text",
+        "tags": ["life"],
+        "source": "meta-muse",
+        "visibility": visibility,
+        "ownerMemberId": owner,
+        "createdAt": "2026-12-24T18:30:00+08:00",
+        "group": {"slug": group_slug, "order": order, "total": total},
+    }
+    if order == 1:
+        payload["description"] = "Full description"
+    graph.put(
+        f"{ROOT}/Inbox/2026-12-24/{name}.meta.json",
+        json.dumps(payload, ensure_ascii=False),
+    )
+
+
 def _put_image(graph: FakeFamilyGraph, *, visibility: str, owner: str, slug: str, handle: str) -> None:
     name = f"muse--{handle}--{visibility}--{slug}"
     graph.folders.add(f"{ROOT}/Inbox/2026-12-24")
@@ -347,6 +381,72 @@ async def test_protected_media_requires_login_and_hides_private_images(settings,
     assert original.headers["content-type"] == "image/png"
     assert own_private.status_code == 200
     assert hidden.status_code == 404
+
+
+async def test_grouped_private_images_stay_hidden_from_other_members(settings, token_store):
+    graph = FakeFamilyGraph()
+    _seed_users(graph)
+    _put_grouped_image(
+        graph,
+        visibility="private",
+        owner=MEMBER_ID,
+        slug="member-group-01",
+        handle="member",
+        order=1,
+    )
+    _put_grouped_image(
+        graph,
+        visibility="private",
+        owner=MEMBER_ID,
+        slug="member-group-02",
+        handle="member",
+        order=2,
+    )
+    _put_grouped_image(
+        graph,
+        visibility="private",
+        owner=OWNER_ID,
+        slug="owner-group-01",
+        handle="owner",
+        order=1,
+    )
+    _put_grouped_image(
+        graph,
+        visibility="private",
+        owner=OWNER_ID,
+        slug="owner-group-02",
+        handle="owner",
+        order=2,
+    )
+    await _archive(settings, token_store, graph)
+    member_items = json.loads(graph.files[f"{ROOT}/Catalog/private/{MEMBER_ID}/images-2026.json"])["items"]
+    owner_items = json.loads(graph.files[f"{ROOT}/Catalog/private/{OWNER_ID}/images-2026.json"])["items"]
+    member_ids = [item["id"] for item in member_items]
+    owner_ids = [item["id"] for item in owner_items]
+
+    with _client(settings, token_store, graph) as client:
+        member = _login(client, "member", MEMBER_PASSWORD)
+        owner = _login(client, "owner", OWNER_PASSWORD)
+        member_catalog = client.get("/api/v1/catalog/private/images-2026.json", headers=_auth(member))
+        owner_catalog = client.get("/api/v1/catalog/private/images-2026.json", headers=_auth(owner))
+        member_reads_own = [client.get(f"/api/v1/images/{image_id}", headers=_auth(member)) for image_id in member_ids]
+        owner_reads_member = [client.get(f"/api/v1/images/{image_id}", headers=_auth(owner)) for image_id in member_ids]
+        owner_media_member = [
+            client.get(f"/api/v1/media/{image_id}/thumb", headers=_auth(owner)) for image_id in member_ids
+        ]
+        member_reads_owner = [client.get(f"/api/v1/images/{image_id}", headers=_auth(member)) for image_id in owner_ids]
+
+    assert member_catalog.status_code == 200
+    catalog_ids = {item["id"] for item in member_catalog.json()["items"]}
+    assert catalog_ids == set(member_ids)
+    assert owner_catalog.status_code == 200
+    owner_catalog_ids = {item["id"] for item in owner_catalog.json()["items"]}
+    assert owner_catalog_ids == set(owner_ids)
+    assert catalog_ids.isdisjoint(owner_catalog_ids)
+    assert all(response.status_code == 200 for response in member_reads_own)
+    assert all(response.status_code == 404 for response in owner_reads_member)
+    assert all(response.status_code == 404 for response in owner_media_member)
+    assert all(response.status_code == 404 for response in member_reads_owner)
 
 
 async def test_likes_comments_roles_and_idempotency(settings, token_store):

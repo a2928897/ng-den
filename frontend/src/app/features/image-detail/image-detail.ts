@@ -1,51 +1,79 @@
-import { Component, computed, effect, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, ElementRef, inject, input, signal, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { readApiError } from '../../core/api';
+import { Catalog } from '../../core/catalog';
+import { groupOrderOf } from '../../core/image-groups';
 import { Layout } from '../../core/layout';
 import { Library } from '../../core/library';
-import { ImageDetail as ImageDetailModel } from '../../core/models';
+import { CatalogItem, ImageDetail as ImageDetailModel } from '../../core/models';
 import { InteractionPanel } from '../../shared/interaction-panel/interaction-panel';
 import { MarkdownView } from '../../shared/markdown-view/markdown-view';
 import { PageStatus } from '../../shared/page-status/page-status';
 import { ProtectedImage } from '../../shared/protected-image/protected-image';
+
+interface ViewerSlide {
+  contentId: string;
+  order: number;
+  catalog: CatalogItem;
+}
 
 @Component({
   selector: 'app-image-detail',
   imports: [RouterLink, InteractionPanel, MarkdownView, PageStatus, ProtectedImage],
   templateUrl: './image-detail.html',
   styleUrl: './image-detail.scss',
+  host: {
+    '(keydown)': 'onKeydown($event)',
+  },
 })
 export class ImageDetail {
   private readonly library = inject(Library);
+  private readonly catalog = inject(Catalog);
   protected readonly layout = inject(Layout);
   readonly id = input.required<string>();
+  private readonly carousel = viewChild<ElementRef<HTMLElement>>('carousel');
 
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
   protected readonly image = signal<ImageDetailModel | null>(null);
-  protected readonly order = signal(1);
+  protected readonly slides = signal<ViewerSlide[]>([]);
+  protected readonly index = signal(0);
 
-  protected readonly imageCount = computed(() => this.image()?.catalog.imageCount || 1);
+  private readonly detailCache = new Map<string, ImageDetailModel>();
+
+  protected readonly currentSlide = computed(() => this.slides()[this.index()] ?? null);
+  protected readonly imageCount = computed(() => this.slides().length || 1);
   protected readonly description = computed(() => {
     const meta = this.image()?.meta ?? {};
-    const value = meta['description'];
+    const grouped = this.mergedFrameMeta();
+    const value = grouped?.['description'] ?? meta['description'];
     return typeof value === 'string' ? value : '';
   });
   protected readonly caption = computed(() => {
     const meta = this.image()?.meta ?? {};
-    const value = meta['caption'] ?? this.image()?.catalog.caption;
+    const grouped = this.mergedFrameMeta();
+    const value = grouped?.['caption'] ?? meta['caption'] ?? this.currentSlide()?.catalog.caption;
     return typeof value === 'string' ? value : '';
   });
   protected readonly alt = computed(() => {
     const meta = this.image()?.meta ?? {};
-    const value = meta['alt'] ?? this.image()?.catalog.alt ?? this.image()?.catalog.title;
+    const grouped = this.mergedFrameMeta();
+    const value =
+      grouped?.['alt'] ??
+      meta['alt'] ??
+      this.currentSlide()?.catalog.alt ??
+      this.currentSlide()?.catalog.title;
+    return typeof value === 'string' ? value : '';
+  });
+  protected readonly title = computed(() => {
+    const grouped = this.mergedFrameMeta();
+    const value = grouped?.['title'] ?? this.image()?.catalog.title ?? this.currentSlide()?.catalog.title;
     return typeof value === 'string' ? value : '';
   });
 
   constructor() {
     effect(() => {
       this.id();
-      this.order.set(1);
       void this.reload();
     });
   }
@@ -53,10 +81,23 @@ export class ImageDetail {
   protected async reload(): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
+    this.detailCache.clear();
     try {
-      this.image.set(await this.library.image(this.id()));
+      if (!this.catalog.loaded()) {
+        await this.catalog.load();
+      }
+      const opened = await this.library.image(this.id());
+      this.detailCache.set(opened.catalog.id, opened);
+      const slides = this.buildSlides(opened);
+      const startMatch = slides.findIndex((slide) => slide.contentId === this.id());
+      const start = startMatch < 0 ? 0 : startMatch;
+      this.slides.set(slides);
+      this.index.set(start === -1 ? 0 : start);
+      await this.showSlide(this.index());
+      queueMicrotask(() => this.scrollToIndex(this.index(), false));
     } catch (error) {
       this.image.set(null);
+      this.slides.set([]);
       this.error.set(readApiError(error, '無法載入圖片'));
     } finally {
       this.loading.set(false);
@@ -64,10 +105,125 @@ export class ImageDetail {
   }
 
   protected previous(): void {
-    this.order.update((value) => Math.max(1, value - 1));
+    this.goTo(this.index() - 1);
   }
 
   protected next(): void {
-    this.order.update((value) => Math.min(this.imageCount(), value + 1));
+    this.goTo(this.index() + 1);
+  }
+
+  protected goTo(nextIndex: number): void {
+    const bounded = Math.min(this.imageCount() - 1, Math.max(0, nextIndex));
+    if (bounded === this.index() && this.image()) {
+      this.scrollToIndex(bounded, true);
+      return;
+    }
+    this.index.set(bounded);
+    void this.showSlide(bounded);
+    this.scrollToIndex(bounded, true);
+  }
+
+  protected onCarouselScroll(event: Event): void {
+    const track = event.target;
+    if (!(track instanceof HTMLElement) || track.clientWidth === 0) {
+      return;
+    }
+    const nextIndex = Math.round(track.scrollLeft / track.clientWidth);
+    if (nextIndex !== this.index() && nextIndex >= 0 && nextIndex < this.imageCount()) {
+      this.index.set(nextIndex);
+      void this.showSlide(nextIndex);
+    }
+  }
+
+  protected onKeydown(event: KeyboardEvent): void {
+    const target = event.target;
+    if (target instanceof HTMLElement && target.closest('input, textarea, [contenteditable="true"]')) {
+      return;
+    }
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      this.next();
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      this.previous();
+    }
+  }
+
+  protected slideKey(slide: ViewerSlide): string {
+    return `${slide.contentId}:${slide.order}`;
+  }
+
+  private buildSlides(opened: ImageDetailModel): ViewerSlide[] {
+    const group = this.catalog.imageGroupFor(this.id());
+    if (group && group.members.length > 1) {
+      return group.members.map((member) => ({
+        contentId: member.id,
+        order: 1,
+        catalog: member,
+      }));
+    }
+    const count = opened.catalog.imageCount || group?.count || 1;
+    if (count > 1) {
+      return Array.from({ length: count }, (_, offset) => ({
+        contentId: opened.catalog.id,
+        order: offset + 1,
+        catalog: opened.catalog,
+      }));
+    }
+    return [
+      {
+        contentId: opened.catalog.id,
+        order: (opened.catalog.imageCount || 1) > 1 ? groupOrderOf(opened.catalog) : 1,
+        catalog: opened.catalog,
+      },
+    ];
+  }
+
+  private async showSlide(slideIndex: number): Promise<void> {
+    const slide = this.slides()[slideIndex];
+    if (!slide) {
+      return;
+    }
+    const cached = this.detailCache.get(slide.contentId);
+    if (cached) {
+      this.image.set(cached);
+      return;
+    }
+    try {
+      const detail = await this.library.image(slide.contentId);
+      this.detailCache.set(slide.contentId, detail);
+      if (this.currentSlide()?.contentId === slide.contentId) {
+        this.image.set(detail);
+      }
+    } catch (error) {
+      this.error.set(readApiError(error, '無法載入圖片'));
+    }
+  }
+
+  private mergedFrameMeta(): Record<string, unknown> | null {
+    const slide = this.currentSlide();
+    const images = this.image()?.meta['images'];
+    if (!slide || !Array.isArray(images)) {
+      return null;
+    }
+    const match = images.find(
+      (entry) =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        'order' in entry &&
+        (entry as { order?: unknown }).order === slide.order,
+    );
+    return match && typeof match === 'object' ? (match as Record<string, unknown>) : null;
+  }
+
+  private scrollToIndex(slideIndex: number, smooth: boolean): void {
+    const track = this.carousel()?.nativeElement;
+    if (!track) {
+      return;
+    }
+    track.scrollTo({
+      left: slideIndex * track.clientWidth,
+      behavior: smooth ? 'smooth' : 'auto',
+    });
   }
 }

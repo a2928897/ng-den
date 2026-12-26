@@ -4,25 +4,39 @@
   @if (!loading() && image(); as current) {
     <div class="detail" [class.two-pane]="layout.twoPane()">
       <div class="media">
-        <app-protected-image
-          [contentId]="current.catalog.id"
-          variant="display"
-          [order]="order()"
-          [alt]="alt()"
-          [width]="current.catalog.width"
-          [height]="current.catalog.height"
-          [dominantColor]="current.catalog.dominantColor || '#c8c2b8'"
-        />
+        <div
+          #carousel
+          class="carousel"
+          tabindex="0"
+          role="region"
+          aria-roledescription="carousel"
+          [attr.aria-label]="imageCount() > 1 ? '組圖輪播' : '圖片'"
+          (scroll)="onCarouselScroll($event)"
+        >
+          @for (slide of slides(); track slideKey(slide)) {
+            <div class="slide">
+              <app-protected-image
+                [contentId]="slide.contentId"
+                variant="display"
+                [order]="slide.order"
+                [alt]="slide.catalog.alt || slide.catalog.title"
+                [width]="slide.catalog.width"
+                [height]="slide.catalog.height"
+                [dominantColor]="slide.catalog.dominantColor || '#242b36'"
+              />
+            </div>
+          }
+        </div>
         @if (imageCount() > 1) {
           <div class="pager">
-            <button type="button" (click)="previous()" [disabled]="order() === 1">上一張</button>
-            <p>{{ order() }} / {{ imageCount() }}</p>
-            <button type="button" (click)="next()" [disabled]="order() === imageCount()">下一張</button>
+            <button type="button" (click)="previous()" [disabled]="index() === 0">上一張</button>
+            <p>{{ index() + 1 }} / {{ imageCount() }}</p>
+            <button type="button" (click)="next()" [disabled]="index() === imageCount() - 1">下一張</button>
           </div>
         }
       </div>
       <div class="notes">
-        <h1>{{ current.catalog.title }}</h1>
+        <h1>{{ title() }}</h1>
         @if (caption()) {
           <p>{{ caption() }}</p>
         }
