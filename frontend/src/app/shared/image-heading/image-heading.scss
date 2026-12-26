@@ -1,0 +1,32 @@
+:host {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.heading {
+  display: grid;
+  gap: 4px;
+}
+
+h1,
+strong {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  font: var(--mat-sys-headline-small);
+}
+
+strong {
+  font: var(--mat-sys-title-small);
+}
+
+time {
+  justify-self: end;
+  color: var(--mat-sys-on-surface-variant);
+  font: var(--mat-sys-label-small);
+  white-space: nowrap;
+}

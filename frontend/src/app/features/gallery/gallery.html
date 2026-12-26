@@ -22,7 +22,11 @@
               [height]="card.cover.height"
               [dominantColor]="card.cover.dominantColor || '#242b36'"
             />
-            <strong>{{ card.cover.title }}</strong>
+            <app-image-heading
+              [title]="card.cover.title"
+              [caption]="card.cover.caption || ''"
+              [createdAt]="card.cover.createdAt"
+            />
             @if (card.cover.caption) {
               <span>{{ card.cover.caption }}</span>
             }

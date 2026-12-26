@@ -16,6 +16,11 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.image-grid li,
+.image-grid a {
+  min-width: 0;
+}
+
 .image-grid a {
   min-height: 48px;
   display: grid;
@@ -26,6 +31,7 @@
 
 .image-grid span {
   font: var(--mat-sys-body-medium);
+  color: var(--mat-sys-on-surface-variant);
 }
 
 @media (min-width: 600px) {

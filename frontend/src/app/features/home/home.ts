@@ -1,18 +1,19 @@
 import { Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Catalog } from '../../core/catalog';
+import { ImageHeading } from '../../shared/image-heading/image-heading';
 import { PageStatus } from '../../shared/page-status/page-status';
 import { ProtectedImage } from '../../shared/protected-image/protected-image';
 
 @Component({
   selector: 'app-home',
-  imports: [RouterLink, PageStatus, ProtectedImage],
+  imports: [RouterLink, ImageHeading, PageStatus, ProtectedImage],
   templateUrl: './home.html',
   styleUrl: './home.scss',
 })
 export class Home {
   protected readonly catalog = inject(Catalog);
-  protected readonly recentArticles = computed(() => this.catalog.articles().slice(0, 5));
+  protected readonly recentArticles = computed(() => this.catalog.articles().slice(0, 3));
   protected readonly recentImages = computed(() => this.catalog.imageCards().slice(0, 6));
 
   constructor() {

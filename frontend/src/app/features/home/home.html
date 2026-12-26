@@ -56,7 +56,11 @@
                 [height]="card.cover.height"
                 [dominantColor]="card.cover.dominantColor || '#242b36'"
               />
-              <span>{{ card.cover.title }}</span>
+              <app-image-heading
+                [title]="card.cover.title"
+                [caption]="card.cover.caption || ''"
+                [createdAt]="card.cover.createdAt"
+              />
               @if (card.count > 1) {
                 <span>{{ card.count }} 張組圖</span>
               }

@@ -1,4 +1,14 @@
-import { Component, computed, effect, ElementRef, inject, input, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  computed,
+  effect,
+  ElementRef,
+  inject,
+  input,
+  OnInit,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { readApiError } from '../../core/api';
 import { Catalog } from '../../core/catalog';
@@ -6,6 +16,7 @@ import { groupOrderOf } from '../../core/image-groups';
 import { Layout } from '../../core/layout';
 import { Library } from '../../core/library';
 import { CatalogItem, ImageDetail as ImageDetailModel } from '../../core/models';
+import { ImageHeading } from '../../shared/image-heading/image-heading';
 import { InteractionPanel } from '../../shared/interaction-panel/interaction-panel';
 import { MarkdownView } from '../../shared/markdown-view/markdown-view';
 import { PageStatus } from '../../shared/page-status/page-status';
@@ -19,14 +30,14 @@ interface ViewerSlide {
 
 @Component({
   selector: 'app-image-detail',
-  imports: [RouterLink, InteractionPanel, MarkdownView, PageStatus, ProtectedImage],
+  imports: [RouterLink, ImageHeading, InteractionPanel, MarkdownView, PageStatus, ProtectedImage],
   templateUrl: './image-detail.html',
   styleUrl: './image-detail.scss',
   host: {
     '(keydown)': 'onKeydown($event)',
   },
 })
-export class ImageDetail {
+export class ImageDetail implements OnInit {
   private readonly library = inject(Library);
   private readonly catalog = inject(Catalog);
   protected readonly layout = inject(Layout);
@@ -67,9 +78,17 @@ export class ImageDetail {
   });
   protected readonly title = computed(() => {
     const grouped = this.mergedFrameMeta();
-    const value = grouped?.['title'] ?? this.image()?.catalog.title ?? this.currentSlide()?.catalog.title;
+    const meta = this.image()?.meta ?? {};
+    const value =
+      grouped?.['title'] ??
+      meta['title'] ??
+      this.image()?.catalog.title ??
+      this.currentSlide()?.catalog.title;
     return typeof value === 'string' ? value : '';
   });
+  protected readonly createdAt = computed(
+    () => this.currentSlide()?.catalog.createdAt ?? this.image()?.catalog.createdAt ?? '',
+  );
 
   constructor() {
     effect(() => {
@@ -78,22 +97,26 @@ export class ImageDetail {
     });
   }
 
+  ngOnInit(): void {
+    this.showCachedIfReady();
+  }
+
   protected async reload(): Promise<void> {
-    this.loading.set(true);
     this.error.set(null);
+    if (this.showCachedIfReady()) {
+      return;
+    }
+    this.loading.set(true);
     this.detailCache.clear();
     try {
       if (!this.catalog.loaded()) {
         await this.catalog.load();
       }
+      if (this.showCachedIfReady()) {
+        return;
+      }
       const opened = await this.library.image(this.id());
-      this.detailCache.set(opened.catalog.id, opened);
-      const slides = this.buildSlides(opened);
-      const startMatch = slides.findIndex((slide) => slide.contentId === this.id());
-      const start = startMatch < 0 ? 0 : startMatch;
-      this.slides.set(slides);
-      this.index.set(start === -1 ? 0 : start);
-      await this.showSlide(this.index());
+      this.applyOpened(opened);
       queueMicrotask(() => this.scrollToIndex(this.index(), false));
     } catch (error) {
       this.image.set(null);
@@ -153,6 +176,30 @@ export class ImageDetail {
     return `${slide.contentId}:${slide.order}`;
   }
 
+  private showCachedIfReady(): boolean {
+    if (!this.catalog.loaded()) {
+      return false;
+    }
+    const cached = this.library.peekImage(this.id());
+    if (!cached) {
+      return false;
+    }
+    this.applyOpened(cached);
+    this.loading.set(false);
+    queueMicrotask(() => this.scrollToIndex(this.index(), false));
+    return true;
+  }
+
+  private applyOpened(opened: ImageDetailModel): void {
+    this.detailCache.set(opened.catalog.id, opened);
+    const slides = this.buildSlides(opened);
+    const startMatch = slides.findIndex((slide) => slide.contentId === this.id());
+    const start = startMatch < 0 ? 0 : startMatch;
+    this.slides.set(slides);
+    this.index.set(start === -1 ? 0 : start);
+    void this.showSlide(this.index());
+  }
+
   private buildSlides(opened: ImageDetailModel): ViewerSlide[] {
     const group = this.catalog.imageGroupFor(this.id());
     if (group && group.members.length > 1) {
@@ -184,8 +231,9 @@ export class ImageDetail {
     if (!slide) {
       return;
     }
-    const cached = this.detailCache.get(slide.contentId);
+    const cached = this.detailCache.get(slide.contentId) ?? this.library.peekImage(slide.contentId);
     if (cached) {
+      this.detailCache.set(slide.contentId, cached);
       this.image.set(cached);
       return;
     }
@@ -221,9 +269,14 @@ export class ImageDetail {
     if (!track) {
       return;
     }
-    track.scrollTo({
-      left: slideIndex * track.clientWidth,
-      behavior: smooth ? 'smooth' : 'auto',
-    });
+    const left = slideIndex * track.clientWidth;
+    if (typeof track.scrollTo === 'function') {
+      track.scrollTo({
+        left,
+        behavior: smooth ? 'smooth' : 'auto',
+      });
+      return;
+    }
+    track.scrollLeft = left;
   }
 }

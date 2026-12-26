@@ -37,4 +37,4 @@ npm run build
 
 GitHub Pages 建置使用 `--base-href /ng-den/`，發布網址為 `https://a2928897.github.io/ng-den/`。
 
-正式建置會產生 `manifest.webmanifest`、房子標誌圖示與 Angular Service Worker。PWA 與 Apple Touch 圖示由 `public/ng-den-logo.jpg` 產生，至少包含 180、192 與 512。重新產生：`py scripts/write-pwa-icons.py`。Manifest 的 `start_url` 與 `scope` 使用相對路徑 `./`，因此本機根路徑與 GitHub Pages 的 `/ng-den/` 都能安裝。Service Worker 只在正式建置啟用。
+正式建置會產生 `manifest.webmanifest`、房子標誌圖示與 Angular Service Worker。PWA、Apple Touch 與 favicon 圖示由 `public/ng-den-logo.jpg` 產生，至少包含 180、192 與 512。圖示畫布與 maskable 留白使用標誌的白色背景。重新產生：`py scripts/write-pwa-icons.py`。Manifest 的 `start_url` 與 `scope` 使用相對路徑 `./`，因此本機根路徑與 GitHub Pages 的 `/ng-den/` 都能安裝。Service Worker 只在正式建置啟用。
