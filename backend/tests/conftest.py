@@ -124,6 +124,7 @@ def settings(tmp_path: Path) -> Settings:
         owner_api_key="test-owner-api-key-not-for-production",
         enable_poc_routes=False,
         member_cache_ttl_sec=0,
+        catalog_cache_ttl_sec=0,
         interaction_summary_cache_ttl_sec=0,
     )
 

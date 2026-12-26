@@ -38,6 +38,7 @@
 > 32. **應用內房子標誌圓角（2026-12-26）**：登入頁與已登入黑色啟動畫面上顯示的房子標誌，白色正方形必須以 CSS 裁成一致、好看的圓角。其他應用內再顯示同一張標誌時，也使用同樣圓角。主畫面／PWA／Apple Touch／favicon 圖示不必因此重做（8.11）。
 > 33. **組圖開啟時限（2026-12-26）**：打開一組圖片應在 3 秒內完成。Backend 對登入、Catalog、圖片詳情與媒體讀取記錄分段耗時，用來找出這段時間花在哪裡（8.4、8.12）。
 > 34. **閱讀器下載使用已保存的 item id（2026-12-26）**：閱讀器向 OneDrive 下載 Catalog、圖片說明 `meta.json`，以及 display／thumb／original 媒體時，使用已保存的 item id 直接下載內容，不再先查路徑。Catalog 的 `manifest.json` 與各年度 Catalog 檔的 item id 存在 `/System/catalog-ids.json`，第一次讀取也使用這些 id。若沒有 id，先查一次路徑並在可安全寫入時保存該 id；若 Graph 回報該項目已不存在，改以路徑讀取（8.12）。
+> 35. **組圖開啟重用已讀 Catalog（2026-12-26）**：同一 Cloud Run 執行個體上，圖片詳情與媒體讀取重用已經讀過的 Catalog，不再每次從 OneDrive 重讀整份 Catalog。Catalog 變更後仍須在有限時間內變得可見，不可永遠使用舊目錄（8.12）。
 
 ## 核心定位
 
@@ -1022,7 +1023,9 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 
 點封面進入該組。組內圖片可左右滑動，也可用上一張／下一張按鈕或方向鍵翻頁，行為接近輪播。手機是主要畫面；平板直向與桌面也必須可用。預設深色與思源黑體維持不變。
 
-打開一組圖片應在 3 秒內完成，讓封面與檢視畫面可以開始閱讀。Backend 對 `POST /api/v1/auth/login`、Catalog、`GET /api/v1/images/{content_id}` 與 `GET /api/v1/media/{content_id}/{variant}` 輸出結構化耗時，用來找出這 3 秒花在登入、Catalog 重讀、Graph metadata、Graph 下載或其他階段。這項量測不改變讀取、快取或前端等待。
+打開一組圖片應在 3 秒內完成，讓封面與檢視畫面可以開始閱讀。Backend 對 `POST /api/v1/auth/login`、Catalog、`GET /api/v1/images/{content_id}` 與 `GET /api/v1/media/{content_id}/{variant}` 輸出結構化耗時，用來找出這 3 秒花在登入、Catalog 重讀、Graph metadata、Graph 下載或其他階段。
+
+同一 Backend 執行個體上，圖片詳情與媒體讀取重用已經讀過的 Catalog JSON，不再每次向 OneDrive 下載整份 Catalog。Catalog 的 HTTP 讀取仍向 OneDrive 取得目前檔案，讓閱讀器同步能看到變更；這次讀取若需要下載，仍使用已保存的 item id。執行個體上的重用只保留有限時間；過期後下一次詳情或媒體讀取會再讀 Catalog，因此之後的 Catalog 變更仍會變得可見，不會永遠停留在舊目錄。分段耗時紀錄維持原有欄位，方便之後部署比較。
 
 閱讀器下載使用已保存的 OneDrive item id。Catalog 的 `manifest.json` 與各年度 Catalog 檔的 item id 保存在 `/System/catalog-ids.json`。Backend 先讀這份索引，再依 item id 下載 Catalog，第一次讀取也使用這些 id。圖片說明 `meta.json`，以及讀者取得的 display、thumb、original 媒體，同樣依已保存的 item id 直接下載內容，不再先用路徑查找。沒有 id 時先查一次路徑；寫入 `/System/catalog-ids.json` 使用 eTag／If-Match，且不改寫 Catalog。Graph 回報該項目已不存在時，改以路徑讀取。分段耗時紀錄維持原有欄位。
 
@@ -1355,6 +1358,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 同一組 Inbox 來源檔只能歸檔成一篇正式貼文。兩個歸檔行程重疊時以 OneDrive 跨行程鎖串行，並沿用既有 Content ID，不得再寫第二份 Catalog 項目或內容資料夾（2026-12-26）
 - 登入頁與已登入黑色啟動畫面所顯示的房子標誌，白色正方形以 CSS 裁成一致圓角；其他應用內顯示同一張標誌時也使用同樣圓角。主畫面圖示不必因此重做（2026-12-26）
 - 打開一組圖片應在 3 秒內完成。Backend 記錄登入、Catalog、圖片詳情與媒體請求的分段耗時，用來找出這段時間花在哪裡（2026-12-26）
+- 同一 Backend 執行個體上，打開圖片或組圖時重用已經讀過的 Catalog，不再每次重讀整份 Catalog；Catalog 變更後仍須在有限時間內變得可見（2026-12-26）
 - AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
 
 ### 已選定方向，但仍需技術驗證

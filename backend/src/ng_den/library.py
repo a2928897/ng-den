@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import time
 from datetime import datetime, timedelta, timezone
@@ -33,19 +34,16 @@ class LibraryError(Exception):
 
 
 class LibraryService:
-    def __init__(self, adapter: OneDriveAdapter, root: str) -> None:
+    def __init__(self, adapter: OneDriveAdapter, root: str, *, cache_ttl: float = 60.0) -> None:
         self.adapter = adapter
         self.root = root.rstrip("/") or "/ng-den"
+        self.cache_ttl = cache_ttl
+        self._catalog_cache: dict[str, tuple[Any, str | None, float]] = {}
         self._catalog_item_ids: dict[str, str] = {}
         self._resolved_item_ids: dict[str, str] = {}
 
     async def manifest(self, user_id: str, partition: Literal["family", "private"]) -> tuple[dict[str, Any], str | None]:
-        path = f"{self._catalog_root(user_id, partition)}/manifest.json"
-        data, etag = await self._load_catalog_json(path, _empty_manifest())
-        record_catalog_files(1)
-        if not isinstance(data, dict):
-            data = _empty_manifest()
-        return data, etag
+        return await self._read_manifest(user_id, partition, reuse=False)
 
     async def catalog_file(
         self,
@@ -55,30 +53,23 @@ class LibraryService:
         *,
         since_version: int | None = None,
     ) -> tuple[dict[str, Any] | None, str | None, bool]:
-        if not _safe_catalog_filename(filename):
-            raise LibraryError(400, "invalid catalog file")
-        path = f"{self._catalog_root(user_id, partition)}/{filename}"
-        data, etag = await self._load_catalog_json(path, None)
-        record_catalog_files(1)
-        if data is None:
-            raise LibraryError(404, "catalog not found")
-        if not isinstance(data, dict):
-            raise LibraryError(500, "catalog is not readable")
-        revision = int(data.get("revision") or 0)
-        unchanged = since_version is not None and since_version == revision
-        return data, etag, unchanged
+        return await self._read_catalog_file(
+            user_id, partition, filename, since_version=since_version, reuse=False
+        )
 
     async def locate(self, content_id: str, user_id: str) -> dict[str, Any] | None:
         started = time.perf_counter()
         try:
             for partition in ("family", "private"):
-                manifest, _ = await self.manifest(user_id, partition)  # type: ignore[arg-type]
+                manifest, _ = await self._read_manifest(user_id, partition, reuse=True)  # type: ignore[arg-type]
                 for entry in manifest.get("partitions") or []:
                     filename = entry.get("file")
                     if not isinstance(filename, str):
                         continue
                     try:
-                        catalog, _, _ = await self.catalog_file(user_id, partition, filename)  # type: ignore[arg-type]
+                        catalog, _, _ = await self._read_catalog_file(
+                            user_id, partition, filename, reuse=True  # type: ignore[arg-type]
+                        )
                     except LibraryError as exc:
                         if exc.status_code == 404:
                             continue
@@ -90,6 +81,68 @@ class LibraryService:
             return None
         finally:
             record_locate(elapsed_ms(started))
+
+    async def _read_manifest(
+        self, user_id: str, partition: Literal["family", "private"], *, reuse: bool
+    ) -> tuple[dict[str, Any], str | None]:
+        path = f"{self._catalog_root(user_id, partition)}/manifest.json"
+        cached = self._cached_catalog(path) if reuse else None
+        if cached is not None:
+            data, etag = cached
+            if not isinstance(data, dict):
+                data = _empty_manifest()
+            return data, etag
+        data, etag = await self._load_catalog_json(path, _empty_manifest())
+        record_catalog_files(1)
+        if not isinstance(data, dict):
+            data = _empty_manifest()
+        self._remember_catalog(path, data, etag)
+        return copy.deepcopy(data), etag
+
+    async def _read_catalog_file(
+        self,
+        user_id: str,
+        partition: Literal["family", "private"],
+        filename: str,
+        *,
+        since_version: int | None = None,
+        reuse: bool,
+    ) -> tuple[dict[str, Any] | None, str | None, bool]:
+        if not _safe_catalog_filename(filename):
+            raise LibraryError(400, "invalid catalog file")
+        path = f"{self._catalog_root(user_id, partition)}/{filename}"
+        cached = self._cached_catalog(path) if reuse else None
+        if cached is not None:
+            data, etag = cached
+        else:
+            data, etag = await self._load_catalog_json(path, None)
+            record_catalog_files(1)
+        if data is None:
+            raise LibraryError(404, "catalog not found")
+        if not isinstance(data, dict):
+            raise LibraryError(500, "catalog is not readable")
+        if cached is None:
+            self._remember_catalog(path, data, etag)
+            data = copy.deepcopy(data)
+        revision = int(data.get("revision") or 0)
+        unchanged = since_version is not None and since_version == revision
+        return data, etag, unchanged
+
+    def _cached_catalog(self, path: str) -> tuple[Any, str | None] | None:
+        if self.cache_ttl <= 0:
+            return None
+        entry = self._catalog_cache.get(path)
+        if entry is None:
+            return None
+        data, etag, loaded_at = entry
+        if time.monotonic() - loaded_at > self.cache_ttl:
+            return None
+        return copy.deepcopy(data), etag
+
+    def _remember_catalog(self, path: str, data: Any, etag: str | None) -> None:
+        if self.cache_ttl <= 0:
+            return
+        self._catalog_cache[path] = (copy.deepcopy(data), etag, time.monotonic())
 
     async def article(self, content_id: str, user_id: str) -> dict[str, Any]:
         item = await self._require_item(content_id, user_id, "article")
