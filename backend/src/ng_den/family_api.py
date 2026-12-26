@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -23,6 +24,7 @@ from ng_den.interactions import InteractionError, InteractionService
 from ng_den.library import LibraryError, LibraryService
 from ng_den.members import MemberStore, me_payload, public_member
 from ng_den.onedrive import NotAuthorizedError, OneDriveError
+from ng_den.request_timing import elapsed_ms, record_auth
 
 PASSWORD_CHANGE_ALLOWED = {
     ("GET", "/api/v1/me"),
@@ -157,28 +159,34 @@ def build_family_router(
         *,
         allow_password_change: bool = False,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        secret = require_secret()
-        token = _bearer(authorization)
-        if token is None:
-            raise HTTPException(status_code=401, detail="需要登入")
+        started = time.perf_counter()
+        cache_hit: bool | None = None
         try:
-            payload = decode_token(secret, token, "access")
-        except AuthError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-        member = await members.find_by_id(str(payload["sub"]))
-        credential = await members.credential_for(str(payload["sub"]))
-        if (
-            member is None
-            or credential is None
-            or member.get("status") != "active"
-            or int(credential.get("tokenVersion") or 0) != int(payload.get("tokenVersion") or -1)
-        ):
-            raise HTTPException(status_code=401, detail="無效的登入狀態")
-        path = request.url.path
-        if credential.get("mustChangePassword") and not allow_password_change:
-            if (request.method, path) not in PASSWORD_CHANGE_ALLOWED:
-                raise HTTPException(status_code=403, detail="mustChangePassword")
-        return member, credential
+            secret = require_secret()
+            token = _bearer(authorization)
+            if token is None:
+                raise HTTPException(status_code=401, detail="需要登入")
+            try:
+                payload = decode_token(secret, token, "access")
+            except AuthError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+            cache_hit = members.cache_is_fresh()
+            member = await members.find_by_id(str(payload["sub"]))
+            credential = await members.credential_for(str(payload["sub"]))
+            if (
+                member is None
+                or credential is None
+                or member.get("status") != "active"
+                or int(credential.get("tokenVersion") or 0) != int(payload.get("tokenVersion") or -1)
+            ):
+                raise HTTPException(status_code=401, detail="無效的登入狀態")
+            path = request.url.path
+            if credential.get("mustChangePassword") and not allow_password_change:
+                if (request.method, path) not in PASSWORD_CHANGE_ALLOWED:
+                    raise HTTPException(status_code=403, detail="mustChangePassword")
+            return member, credential
+        finally:
+            record_auth(elapsed_ms(started), cache_hit)
 
     def etag_response(payload: dict[str, Any], etag: str | None, if_none_match: str | None) -> Response:
         tag = etag or _payload_etag(payload)
@@ -199,25 +207,30 @@ def build_family_router(
         if retry is not None:
             raise HTTPException(status_code=429, detail="登入嘗試過於頻繁", headers={"Retry-After": str(retry)})
         username = body.username.strip()
-        member = await members.find_by_username(username)
-        credential = await members.credential_for(member["userId"]) if member else None
-        if member is None or members.is_locked(credential) or member.get("status") != "active":
-            members.password_matches(credential, body.password)
-            raise HTTPException(status_code=401, detail=GENERIC_LOGIN_ERROR)
-        if not members.password_matches(credential, body.password):
-            await members.record_login_failure(
-                member["userId"],
-                max_failures=settings.login_max_failures,
-                lock_sec=settings.login_lock_sec,
-            )
-            raise HTTPException(status_code=401, detail=GENERIC_LOGIN_ERROR)
-        await members.record_login_success(member["userId"])
-        credential = await members.credential_for(member["userId"]) or credential or {}
-        issued = tokens_for(member, credential)
-        expires = datetime.now(timezone.utc) + timedelta(seconds=settings.jwt_refresh_ttl_sec)
-        await sessions.record(issued["_jti"], member["userId"], expires)
-        issued.pop("_jti")
-        return issued
+        auth_started = time.perf_counter()
+        cache_hit = members.cache_is_fresh()
+        try:
+            member = await members.find_by_username(username)
+            credential = await members.credential_for(member["userId"]) if member else None
+            if member is None or members.is_locked(credential) or member.get("status") != "active":
+                members.password_matches(credential, body.password)
+                raise HTTPException(status_code=401, detail=GENERIC_LOGIN_ERROR)
+            if not members.password_matches(credential, body.password):
+                await members.record_login_failure(
+                    member["userId"],
+                    max_failures=settings.login_max_failures,
+                    lock_sec=settings.login_lock_sec,
+                )
+                raise HTTPException(status_code=401, detail=GENERIC_LOGIN_ERROR)
+            await members.record_login_success(member["userId"])
+            credential = await members.credential_for(member["userId"]) or credential or {}
+            issued = tokens_for(member, credential)
+            expires = datetime.now(timezone.utc) + timedelta(seconds=settings.jwt_refresh_ttl_sec)
+            await sessions.record(issued["_jti"], member["userId"], expires)
+            issued.pop("_jti")
+            return issued
+        finally:
+            record_auth(elapsed_ms(auth_started), cache_hit)
 
     @router.post("/api/v1/auth/refresh")
     async def refresh(body: RefreshBody) -> dict:

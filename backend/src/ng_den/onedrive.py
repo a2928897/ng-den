@@ -23,6 +23,8 @@ from urllib.parse import quote
 
 import httpx
 
+from ng_den.request_timing import elapsed_ms, record_graph_download, record_graph_metadata
+
 GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
 SIMPLE_UPLOAD_LIMIT = 4 * 1024 * 1024
 UPLOAD_CHUNK_SIZE = 10 * 320 * 1024  # must be a multiple of 320 KiB
@@ -359,8 +361,12 @@ class OneDriveAdapter:
 
     # -- items ------------------------------------------------------------
     async def get_item_by_path(self, path: str) -> DriveItem:
-        response = await self._request("GET", f"/me/drive/root:{_graph_path(path)}:")
-        return DriveItem.from_graph(response.json())
+        started = time.perf_counter()
+        try:
+            response = await self._request("GET", f"/me/drive/root:{_graph_path(path)}:")
+            return DriveItem.from_graph(response.json())
+        finally:
+            record_graph_metadata(elapsed_ms(started))
 
     async def list_children(self, path: str = "/") -> list[DriveItem]:
         items: list[DriveItem] = []
@@ -467,10 +473,16 @@ class OneDriveAdapter:
         # Graph answers content downloads with a 302 redirect to a
         # pre-authenticated download URL, so redirects must be followed
         # (httpx strips the Authorization header on cross-host redirects).
-        response = await self._request(
-            "GET", f"/me/drive/root:{_graph_path(path)}:/content", follow_redirects=True
-        )
-        return response.content
+        started = time.perf_counter()
+        byte_count = 0
+        try:
+            response = await self._request(
+                "GET", f"/me/drive/root:{_graph_path(path)}:/content", follow_redirects=True
+            )
+            byte_count = len(response.content)
+            return response.content
+        finally:
+            record_graph_download(elapsed_ms(started), byte_count)
 
     async def download_text(self, path: str) -> str:
         return (await self.download_bytes(path)).decode("utf-8")

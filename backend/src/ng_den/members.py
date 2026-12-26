@@ -69,6 +69,13 @@ class MemberStore:
         self._credentials = None
         self._loaded_at = 0.0
 
+    def cache_is_fresh(self) -> bool:
+        return (
+            self._members is not None
+            and self._credentials is not None
+            and (self.cache_ttl <= 0 or time.monotonic() - self._loaded_at <= self.cache_ttl)
+        )
+
     async def members_doc(self) -> dict[str, Any]:
         await self._ensure_cache()
         assert self._members is not None

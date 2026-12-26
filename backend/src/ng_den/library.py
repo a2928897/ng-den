@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from ng_den.json_store import load_json
 from ng_den.onedrive import OneDriveAdapter, OneDriveError
+from ng_den.request_timing import elapsed_ms, record_catalog_files, record_locate
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 VARIANT_TYPES = {
@@ -33,6 +35,7 @@ class LibraryService:
     async def manifest(self, user_id: str, partition: Literal["family", "private"]) -> tuple[dict[str, Any], str | None]:
         path = f"{self._catalog_root(user_id, partition)}/manifest.json"
         data, etag = await load_json(self.adapter, path, _empty_manifest())
+        record_catalog_files(1)
         if not isinstance(data, dict):
             data = _empty_manifest()
         return data, etag
@@ -49,6 +52,7 @@ class LibraryService:
             raise LibraryError(400, "invalid catalog file")
         path = f"{self._catalog_root(user_id, partition)}/{filename}"
         data, etag = await load_json(self.adapter, path, None)
+        record_catalog_files(1)
         if data is None:
             raise LibraryError(404, "catalog not found")
         if not isinstance(data, dict):
@@ -58,23 +62,27 @@ class LibraryService:
         return data, etag, unchanged
 
     async def locate(self, content_id: str, user_id: str) -> dict[str, Any] | None:
-        for partition in ("family", "private"):
-            manifest, _ = await self.manifest(user_id, partition)  # type: ignore[arg-type]
-            for entry in manifest.get("partitions") or []:
-                filename = entry.get("file")
-                if not isinstance(filename, str):
-                    continue
-                try:
-                    catalog, _, _ = await self.catalog_file(user_id, partition, filename)  # type: ignore[arg-type]
-                except LibraryError as exc:
-                    if exc.status_code == 404:
+        started = time.perf_counter()
+        try:
+            for partition in ("family", "private"):
+                manifest, _ = await self.manifest(user_id, partition)  # type: ignore[arg-type]
+                for entry in manifest.get("partitions") or []:
+                    filename = entry.get("file")
+                    if not isinstance(filename, str):
                         continue
-                    raise
-                for item in catalog.get("items") or []:
-                    if isinstance(item, dict) and item.get("id") == content_id:
-                        if self._visible(item, user_id):
-                            return item
-        return None
+                    try:
+                        catalog, _, _ = await self.catalog_file(user_id, partition, filename)  # type: ignore[arg-type]
+                    except LibraryError as exc:
+                        if exc.status_code == 404:
+                            continue
+                        raise
+                    for item in catalog.get("items") or []:
+                        if isinstance(item, dict) and item.get("id") == content_id:
+                            if self._visible(item, user_id):
+                                return item
+            return None
+        finally:
+            record_locate(elapsed_ms(started))
 
     async def article(self, content_id: str, user_id: str) -> dict[str, Any]:
         item = await self._require_item(content_id, user_id, "article")

@@ -18,7 +18,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import time
 from contextlib import asynccontextmanager
+from urllib.parse import parse_qsl
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -45,6 +47,15 @@ from ng_den.onedrive import (
     OneDriveError,
     SecretManagerTokenStore,
     TokenStore,
+)
+from ng_den.request_timing import (
+    RequestTiming,
+    bind_timing,
+    elapsed_ms,
+    emit_timing_line,
+    extract_request_fields,
+    reset_timing,
+    should_time_request,
 )
 
 # Folders created under ONEDRIVE_ROOT by the ensure-structure PoC endpoint.
@@ -110,6 +121,50 @@ def _require_configured(settings: Settings) -> None:
             status_code=503,
             detail="MS_CLIENT_ID / MS_CLIENT_SECRET are not set in backend/.env",
         )
+
+
+class RequestTimingMiddleware:
+    """ASGI middleware so stage timers share the request contextvar."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or not should_time_request(scope.get("method", ""), scope.get("path", "")):
+            await self.app(scope, receive, send)
+            return
+        query = dict(_query_pairs(scope.get("query_string") or b""))
+        fields = extract_request_fields(scope.get("method", ""), scope.get("path", ""), query.get("order"))
+        timing = RequestTiming(
+            method=scope.get("method", ""),
+            path=scope.get("path", ""),
+            content_id=fields["content_id"],
+            variant=fields["variant"],
+            order=fields["order"],
+        )
+        token = bind_timing(timing)
+        started = time.perf_counter()
+        status_holder = {"status": 500}
+
+        async def send_wrapper(message):
+            if message.get("type") == "http.response.start":
+                status_holder["status"] = message.get("status")
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+            timing.status = status_holder["status"]
+        except Exception:
+            timing.status = status_holder["status"] if status_holder["status"] != 500 else 500
+            raise
+        finally:
+            timing.total_ms = elapsed_ms(started)
+            emit_timing_line(timing)
+            reset_timing(token)
+
+
+def _query_pairs(raw: bytes) -> list[tuple[str, str]]:
+    return parse_qsl(raw.decode("latin-1"), keep_blank_values=True)
 
 
 def _graph_error(exc: OneDriveError) -> HTTPException:
@@ -222,6 +277,9 @@ def create_app(
     app.state.members = member_store
     app.state.library = library
     app.state.interactions = interactions
+
+    if settings.app_mode != "ingest":
+        app.add_middleware(RequestTimingMiddleware)
 
     cors_origins = settings.cors_origin_list
     if settings.app_mode != "ingest" and cors_origins:
