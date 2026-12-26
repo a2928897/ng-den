@@ -95,7 +95,7 @@ describe('Home', () => {
     const articleTitles = [...fixture.nativeElement.querySelectorAll('.article-list strong')].map(
       (node: HTMLElement) => node.textContent,
     );
-    const imageTitles = [...fixture.nativeElement.querySelectorAll('.image-grid a > span:first-of-type')].map(
+    const imageTitles = [...fixture.nativeElement.querySelectorAll('.image-grid app-image-heading strong')].map(
       (node: HTMLElement) => node.textContent,
     );
     expect(articleTitles).toEqual(['art_new', 'art_2', 'art_3']);

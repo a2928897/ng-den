@@ -6,6 +6,7 @@ import { groupOrderOf } from '../../core/image-groups';
 import { Layout } from '../../core/layout';
 import { Library } from '../../core/library';
 import { CatalogItem, ImageDetail as ImageDetailModel } from '../../core/models';
+import { ImageHeading } from '../../shared/image-heading/image-heading';
 import { InteractionPanel } from '../../shared/interaction-panel/interaction-panel';
 import { MarkdownView } from '../../shared/markdown-view/markdown-view';
 import { PageStatus } from '../../shared/page-status/page-status';
@@ -19,7 +20,7 @@ interface ViewerSlide {
 
 @Component({
   selector: 'app-image-detail',
-  imports: [RouterLink, InteractionPanel, MarkdownView, PageStatus, ProtectedImage],
+  imports: [RouterLink, ImageHeading, InteractionPanel, MarkdownView, PageStatus, ProtectedImage],
   templateUrl: './image-detail.html',
   styleUrl: './image-detail.scss',
   host: {
@@ -67,9 +68,17 @@ export class ImageDetail {
   });
   protected readonly title = computed(() => {
     const grouped = this.mergedFrameMeta();
-    const value = grouped?.['title'] ?? this.image()?.catalog.title ?? this.currentSlide()?.catalog.title;
+    const meta = this.image()?.meta ?? {};
+    const value =
+      grouped?.['title'] ??
+      meta['title'] ??
+      this.image()?.catalog.title ??
+      this.currentSlide()?.catalog.title;
     return typeof value === 'string' ? value : '';
   });
+  protected readonly createdAt = computed(
+    () => this.currentSlide()?.catalog.createdAt ?? this.image()?.catalog.createdAt ?? '',
+  );
 
   constructor() {
     effect(() => {
