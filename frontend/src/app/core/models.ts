@@ -59,7 +59,20 @@ export interface CatalogItem {
   blurhash?: string;
   imageCount?: number;
   groupSlug?: string;
+  group?: ImageGroupMeta;
   metaRevision?: number;
+}
+
+export interface ImageGroupMeta {
+  slug: string;
+  order: number;
+  total: number;
+}
+
+export interface GalleryCard {
+  cover: CatalogItem;
+  members: CatalogItem[];
+  count: number;
 }
 
 export interface CatalogFile {

@@ -2,7 +2,8 @@ import { HttpClient } from '@angular/common/http';
 import { Service, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { apiUrl, readApiError } from './api';
-import { CatalogFile, CatalogItem, CatalogManifest, CatalogPartition } from './models';
+import { findImageGroup, groupCatalogImages } from './image-groups';
+import { CatalogFile, CatalogItem, CatalogManifest, CatalogPartition, GalleryCard } from './models';
 
 @Service()
 export class Catalog {
@@ -15,6 +16,7 @@ export class Catalog {
 
   readonly articles = this.articlesState.asReadonly();
   readonly images = this.imagesState.asReadonly();
+  readonly imageCards = computed(() => groupCatalogImages(this.imagesState()));
   readonly loading = this.loadingState.asReadonly();
   readonly error = this.errorState.asReadonly();
   readonly loaded = this.loadedState.asReadonly();
@@ -48,6 +50,10 @@ export class Catalog {
 
   imageById(id: string): CatalogItem | undefined {
     return this.imagesState().find((item) => item.id === id);
+  }
+
+  imageGroupFor(id: string): GalleryCard | undefined {
+    return findImageGroup(this.imagesState(), id);
   }
 
   private async loadPartition(

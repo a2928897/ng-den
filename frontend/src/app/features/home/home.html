@@ -45,18 +45,21 @@
       </div>
     } @else {
       <ul class="image-grid">
-        @for (image of recentImages(); track image.id) {
+        @for (card of recentImages(); track card.cover.id) {
           <li>
-            <a [routerLink]="['/gallery', image.id]">
+            <a [routerLink]="['/gallery', card.cover.id]">
               <app-protected-image
-                [contentId]="image.id"
+                [contentId]="card.cover.id"
                 variant="thumb"
-                [alt]="image.alt || image.title"
-                [width]="image.width"
-                [height]="image.height"
-                [dominantColor]="image.dominantColor || '#242b36'"
+                [alt]="card.cover.alt || card.cover.title"
+                [width]="card.cover.width"
+                [height]="card.cover.height"
+                [dominantColor]="card.cover.dominantColor || '#242b36'"
               />
-              <span>{{ image.title }}</span>
+              <span>{{ card.cover.title }}</span>
+              @if (card.count > 1) {
+                <span>{{ card.count }} 張組圖</span>
+              }
             </a>
           </li>
         }
