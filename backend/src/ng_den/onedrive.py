@@ -293,6 +293,11 @@ def _graph_path(path: str) -> str:
     return quote(path, safe="/")
 
 
+def _graph_item_id(item_id: str) -> str:
+    """Encode a Drive item id for ``/me/drive/items/{id}`` addressing."""
+    return quote(item_id, safe="")
+
+
 class OneDriveAdapter:
     """Thin async wrapper over the subset of Graph used by the PoC."""
 
@@ -364,6 +369,14 @@ class OneDriveAdapter:
         started = time.perf_counter()
         try:
             response = await self._request("GET", f"/me/drive/root:{_graph_path(path)}:")
+            return DriveItem.from_graph(response.json())
+        finally:
+            record_graph_metadata(elapsed_ms(started))
+
+    async def get_item_by_id(self, item_id: str) -> DriveItem:
+        started = time.perf_counter()
+        try:
+            response = await self._request("GET", f"/me/drive/items/{_graph_item_id(item_id)}")
             return DriveItem.from_graph(response.json())
         finally:
             record_graph_metadata(elapsed_ms(started))
@@ -484,8 +497,27 @@ class OneDriveAdapter:
         finally:
             record_graph_download(elapsed_ms(started), byte_count)
 
+    async def download_bytes_by_id(self, item_id: str) -> bytes:
+        # Same redirect behavior as path downloads: Graph content is a 302
+        # to a pre-authenticated URL.
+        started = time.perf_counter()
+        byte_count = 0
+        try:
+            response = await self._request(
+                "GET",
+                f"/me/drive/items/{_graph_item_id(item_id)}/content",
+                follow_redirects=True,
+            )
+            byte_count = len(response.content)
+            return response.content
+        finally:
+            record_graph_download(elapsed_ms(started), byte_count)
+
     async def download_text(self, path: str) -> str:
         return (await self.download_bytes(path)).decode("utf-8")
+
+    async def download_text_by_id(self, item_id: str) -> str:
+        return (await self.download_bytes_by_id(item_id)).decode("utf-8")
 
     async def delta(self, path: str = "/", *, link: str | None = None) -> dict:
         """Return one page of the delta feed plus continuation links.

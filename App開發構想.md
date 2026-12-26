@@ -37,6 +37,7 @@
 > 31. **歸檔跨行程鎖定與冪等（2026-12-26）**：同一組 Inbox 來源檔只能寫成一篇正式貼文。兩個歸檔行程（本機、完整模式監看、投遞後歸檔）重疊時，必須以 OneDrive 上的跨行程鎖串行處理；同一來源檔若已歸檔，沿用既有 Content ID，不得再新增 Catalog 項目或第二份內容資料夾（3.1.2、4.2、10.2）。
 > 32. **應用內房子標誌圓角（2026-12-26）**：登入頁與已登入黑色啟動畫面上顯示的房子標誌，白色正方形必須以 CSS 裁成一致、好看的圓角。其他應用內再顯示同一張標誌時，也使用同樣圓角。主畫面／PWA／Apple Touch／favicon 圖示不必因此重做（8.11）。
 > 33. **組圖開啟時限（2026-12-26）**：打開一組圖片應在 3 秒內完成。Backend 對登入、Catalog、圖片詳情與媒體讀取記錄分段耗時，用來找出這段時間花在哪裡（8.4、8.12）。
+> 34. **閱讀器下載使用已保存的 item id（2026-12-26）**：閱讀器向 OneDrive 下載 Catalog、圖片說明 `meta.json`，以及 display／thumb／original 媒體時，使用已保存的 item id 直接下載內容，不再先查路徑。Catalog 的 `manifest.json` 與各年度 Catalog 檔的 item id 存在 `/System/catalog-ids.json`，第一次讀取也使用這些 id。若沒有 id，先查一次路徑並在可安全寫入時保存該 id；若 Graph 回報該項目已不存在，改以路徑讀取（8.12）。
 
 ## 核心定位
 
@@ -1022,6 +1023,8 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 點封面進入該組。組內圖片可左右滑動，也可用上一張／下一張按鈕或方向鍵翻頁，行為接近輪播。手機是主要畫面；平板直向與桌面也必須可用。預設深色與思源黑體維持不變。
 
 打開一組圖片應在 3 秒內完成，讓封面與檢視畫面可以開始閱讀。Backend 對 `POST /api/v1/auth/login`、Catalog、`GET /api/v1/images/{content_id}` 與 `GET /api/v1/media/{content_id}/{variant}` 輸出結構化耗時，用來找出這 3 秒花在登入、Catalog 重讀、Graph metadata、Graph 下載或其他階段。這項量測不改變讀取、快取或前端等待。
+
+閱讀器下載使用已保存的 OneDrive item id。Catalog 的 `manifest.json` 與各年度 Catalog 檔的 item id 保存在 `/System/catalog-ids.json`。Backend 先讀這份索引，再依 item id 下載 Catalog，第一次讀取也使用這些 id。圖片說明 `meta.json`，以及讀者取得的 display、thumb、original 媒體，同樣依已保存的 item id 直接下載內容，不再先用路徑查找。沒有 id 時先查一次路徑；寫入 `/System/catalog-ids.json` 使用 eTag／If-Match，且不改寫 Catalog。Graph 回報該項目已不存在時，改以路徑讀取。分段耗時紀錄維持原有欄位。
 
 再次打開同一張圖或同一組圖時，若該圖片詳情已在目前工作階段的記憶體快取中，閱讀器立即顯示檢視畫面，不再顯示載入狀態。第一次打開且尚無快取時，仍可顯示載入。顯示圖檔可沿用已取得的物件網址。權限仍由 Backend 判斷。組圖合併只使用目前登入成員本來就能看到的 Catalog 項目；成員不可因為某張圖與自己可見的圖同屬一組，就取得另一位成員的私人圖片。每一張圖與每一個媒體請求仍依 `visibility` 與 `ownerMemberId` 檢查。
 

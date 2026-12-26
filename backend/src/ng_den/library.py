@@ -7,7 +7,12 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from ng_den.json_store import load_json
+from ng_den.catalog_ids import (
+    load_catalog_ids,
+    record_catalog_file_ids,
+    stored_catalog_item_id,
+)
+from ng_den.json_store import load_json_record
 from ng_den.onedrive import OneDriveAdapter, OneDriveError
 from ng_den.request_timing import elapsed_ms, record_catalog_files, record_locate
 
@@ -31,10 +36,12 @@ class LibraryService:
     def __init__(self, adapter: OneDriveAdapter, root: str) -> None:
         self.adapter = adapter
         self.root = root.rstrip("/") or "/ng-den"
+        self._catalog_item_ids: dict[str, str] = {}
+        self._resolved_item_ids: dict[str, str] = {}
 
     async def manifest(self, user_id: str, partition: Literal["family", "private"]) -> tuple[dict[str, Any], str | None]:
         path = f"{self._catalog_root(user_id, partition)}/manifest.json"
-        data, etag = await load_json(self.adapter, path, _empty_manifest())
+        data, etag = await self._load_catalog_json(path, _empty_manifest())
         record_catalog_files(1)
         if not isinstance(data, dict):
             data = _empty_manifest()
@@ -51,7 +58,7 @@ class LibraryService:
         if not _safe_catalog_filename(filename):
             raise LibraryError(400, "invalid catalog file")
         path = f"{self._catalog_root(user_id, partition)}/{filename}"
-        data, etag = await load_json(self.adapter, path, None)
+        data, etag = await self._load_catalog_json(path, None)
         record_catalog_files(1)
         if data is None:
             raise LibraryError(404, "catalog not found")
@@ -99,8 +106,9 @@ class LibraryService:
     async def image(self, content_id: str, user_id: str) -> dict[str, Any]:
         item = await self._require_item(content_id, user_id, "image")
         folder = self._image_folder(item)
+        path = f"{folder}/meta.json"
         try:
-            meta_raw = await self.adapter.download_text(f"{folder}/meta.json")
+            meta_raw = await self._download_text(path, _stored_item_id(_storage_meta(item)))
         except OneDriveError as exc:
             if exc.status_code == 404:
                 raise LibraryError(404, "image not found") from exc
@@ -120,6 +128,7 @@ class LibraryService:
         item = await self._require_item(content_id, user_id, "image")
         folder = self._image_folder(item)
         image_count = int(item.get("imageCount") or 1)
+        chosen = 1
         if image_count > 1 or item.get("groupSlug"):
             chosen = 1 if order is None else order
             if chosen < 1 or chosen > max(image_count, 1):
@@ -127,11 +136,12 @@ class LibraryService:
             folder = f"{folder}/{chosen:02d}"
         elif order not in (None, 1):
             raise LibraryError(400, "invalid image order")
+        stored = _variant_storage(item, variant, chosen)
         if variant == "original":
-            data, content_type, etag = await self._read_original(folder)
+            data, content_type, etag = await self._read_original(folder, stored)
         else:
             path = f"{folder}/{variant}.webp"
-            data, etag = await self._read_bytes(path)
+            data, etag = await self._read_bytes(path, stored)
             content_type = "image/webp"
         return data, content_type, etag
 
@@ -152,6 +162,42 @@ class LibraryService:
             return f"{self.root}/Catalog/family"
         return f"{self.root}/Catalog/private/{user_id}"
 
+    async def _load_catalog_json(self, path: str, default: Any) -> tuple[Any, str | None]:
+        stored_id = await self._catalog_id_for(path)
+        data, etag, item_id = await load_json_record(
+            self.adapter, path, default, item_id=stored_id
+        )
+        if item_id:
+            self._catalog_item_ids[path] = item_id
+            if item_id != stored_id:
+                await self._persist_catalog_id(path, item_id, etag)
+        elif data is None:
+            self._catalog_item_ids.pop(path, None)
+        return data, etag
+
+    async def _catalog_id_for(self, path: str) -> str | None:
+        remembered = self._catalog_item_ids.get(path)
+        if remembered:
+            return remembered
+        try:
+            index, _etag = await load_catalog_ids(self.adapter, self.root)
+        except OneDriveError:
+            return None
+        item_id = stored_catalog_item_id(index, path)
+        if item_id:
+            self._catalog_item_ids[path] = item_id
+        return item_id
+
+    async def _persist_catalog_id(self, path: str, item_id: str, etag: str | None) -> None:
+        # Catalog JSON writes from a reader GET are not safe: archive owns
+        # those files with If-Match and /System/archive.lock. The System
+        # index is a separate file and uses the same If-Match retry as
+        # other Backend JSON writes.
+        try:
+            await record_catalog_file_ids(self.adapter, self.root, {path: (item_id, etag)})
+        except OneDriveError:
+            return
+
     def _article_folder(self, item: dict[str, Any]) -> str:
         created = _created_at(item)
         year = f"{created.year:04d}"
@@ -171,18 +217,40 @@ class LibraryService:
         owner = item.get("ownerMemberId")
         return f"{self.root}/Content/Private/{owner}/Images/{year}/{month}/{content_id}"
 
-    async def _read_original(self, folder: str) -> tuple[bytes, str, str | None]:
+    async def _read_original(
+        self, folder: str, stored: dict[str, Any] | None
+    ) -> tuple[bytes, str, str | None]:
+        item_id = _stored_item_id(stored)
+        stored_etag = _stored_etag(stored)
+        if item_id:
+            try:
+                data, etag = await self._read_bytes_by_id(item_id, stored_etag)
+                return data, _original_content_type(data), etag
+            except LibraryError as exc:
+                if exc.status_code != 404:
+                    raise
         for ext, content_type in ORIGINAL_TYPES.items():
             path = f"{folder}/original.{ext}"
             try:
-                data, etag = await self._read_bytes(path)
+                data, etag = await self._read_bytes(path, None)
                 return data, content_type, etag
             except LibraryError as exc:
                 if exc.status_code != 404:
                     raise
         raise LibraryError(404, "media not found")
 
-    async def _read_bytes(self, path: str) -> tuple[bytes, str | None]:
+    async def _read_bytes(
+        self, path: str, stored: dict[str, Any] | None
+    ) -> tuple[bytes, str | None]:
+        item_id = _stored_item_id(stored) or self._resolved_item_ids.get(path)
+        stored_etag = _stored_etag(stored)
+        if item_id:
+            try:
+                return await self._read_bytes_by_id(item_id, stored_etag)
+            except LibraryError as exc:
+                if exc.status_code != 404:
+                    raise
+                self._resolved_item_ids.pop(path, None)
         try:
             item = await self.adapter.get_item_by_path(path)
             data = await self.adapter.download_bytes(path)
@@ -190,7 +258,41 @@ class LibraryService:
             if exc.status_code == 404:
                 raise LibraryError(404, "media not found") from exc
             raise
+        if item.id:
+            self._resolved_item_ids[path] = item.id
         return data, item.e_tag
+
+    async def _read_bytes_by_id(
+        self, item_id: str, stored_etag: str | None
+    ) -> tuple[bytes, str | None]:
+        try:
+            data = await self.adapter.download_bytes_by_id(item_id)
+            if stored_etag:
+                return data, stored_etag
+            item = await self.adapter.get_item_by_id(item_id)
+        except OneDriveError as exc:
+            if exc.status_code == 404:
+                raise LibraryError(404, "media not found") from exc
+            raise
+        return data, item.e_tag
+
+    async def _download_text(self, path: str, item_id: str | None) -> str:
+        resolved = item_id or self._resolved_item_ids.get(path)
+        if resolved:
+            try:
+                return await self.adapter.download_text_by_id(resolved)
+            except OneDriveError as exc:
+                if exc.status_code != 404:
+                    raise
+                self._resolved_item_ids.pop(path, None)
+        try:
+            item = await self.adapter.get_item_by_path(path)
+            raw = await self.adapter.download_text(path)
+        except OneDriveError:
+            raise
+        if item.id:
+            self._resolved_item_ids[path] = item.id
+        return raw
 
 
 def _empty_manifest() -> dict[str, Any]:
@@ -223,3 +325,61 @@ def _parse_json(raw: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise LibraryError(500, "metadata is not readable")
     return data
+
+
+def _storage(item: dict[str, Any]) -> dict[str, Any]:
+    storage = item.get("storage")
+    return storage if isinstance(storage, dict) else {}
+
+
+def _storage_meta(item: dict[str, Any]) -> dict[str, Any] | None:
+    meta = _storage(item).get("meta")
+    return meta if isinstance(meta, dict) else None
+
+
+def _variant_storage(item: dict[str, Any], variant: str, order: int) -> dict[str, Any] | None:
+    storage = _storage(item)
+    images = storage.get("images")
+    if isinstance(images, list) and images:
+        for entry in images:
+            if isinstance(entry, dict) and int(entry.get("order") or 0) == order:
+                variants = entry.get("variants")
+                if isinstance(variants, dict):
+                    stored = variants.get(variant)
+                    if isinstance(stored, dict):
+                        return stored
+        return None
+    variants = storage.get("variants")
+    if isinstance(variants, dict):
+        stored = variants.get(variant)
+        if isinstance(stored, dict):
+            return stored
+    return None
+
+
+def _stored_item_id(stored: dict[str, Any] | None) -> str | None:
+    if not stored:
+        return None
+    value = stored.get("itemId")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _stored_etag(stored: dict[str, Any] | None) -> str | None:
+    if not stored:
+        return None
+    value = stored.get("eTag")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _original_content_type(data: bytes) -> str:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "application/octet-stream"
