@@ -11,21 +11,50 @@ from ng_den.request_timing import elapsed_ms, record_load_json
 
 
 async def load_json(adapter: OneDriveAdapter, path: str, default: Any) -> tuple[Any, str | None]:
+    data, etag, _item_id = await load_json_record(adapter, path, default)
+    return data, etag
+
+
+async def load_json_record(
+    adapter: OneDriveAdapter,
+    path: str,
+    default: Any,
+    *,
+    item_id: str | None = None,
+) -> tuple[Any, str | None, str | None]:
+    """Load JSON, preferring a stored Drive item id when one is available.
+
+    A stored id downloads content by ``/items/{id}`` with no path lookup.
+    A missing id, or Graph 404 for that id, falls back to the path.
+    """
     started = time.perf_counter()
     try:
+        stored_id = item_id.strip() if isinstance(item_id, str) else ""
+        if stored_id:
+            try:
+                item = await adapter.get_item_by_id(stored_id)
+                raw = await adapter.download_bytes_by_id(stored_id)
+                return _parse_loaded_json(raw, path), item.e_tag, item.id or stored_id
+            except OneDriveError as exc:
+                if exc.status_code != 404:
+                    raise
         try:
             item = await adapter.get_item_by_path(path)
         except OneDriveError as exc:
             if exc.status_code == 404:
-                return default, None
+                return default, None, None
             raise
         raw = await adapter.download_bytes(path)
-        try:
-            return json.loads(raw.decode("utf-8")), item.e_tag
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise OneDriveError(500, f"JSON file is not readable: {path}") from exc
+        return _parse_loaded_json(raw, path), item.e_tag, item.id
     finally:
         record_load_json(elapsed_ms(started))
+
+
+def _parse_loaded_json(raw: bytes, path: str) -> Any:
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise OneDriveError(500, f"JSON file is not readable: {path}") from exc
 
 
 async def save_json(

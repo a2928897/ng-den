@@ -53,6 +53,22 @@ class FakeFamilyGraph:
         if url.endswith("/v1.0/me/drive"):
             return httpx.Response(200, json={"id": "drive-1", "name": "OneDrive", "quota": {}})
 
+        item_ref = _item_from_url(url)
+        if item_ref is not None:
+            item_id, wants_content = item_ref
+            path = self.path_for_id(item_id)
+            if path is None:
+                return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+            if wants_content:
+                if path not in self.files:
+                    return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+                return httpx.Response(200, content=self.files[path], headers={"ETag": self._etag(path)})
+            if path in self.files:
+                return httpx.Response(200, json=self._item(path, folder=False))
+            if path in self.folders:
+                return httpx.Response(200, json=self._item(path, folder=True))
+            return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+
         path = _path_from_url(url)
         if path is None:
             return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
@@ -137,6 +153,15 @@ class FakeFamilyGraph:
         self._ids.setdefault(path, self._next_id())
         self._etags[path] = self._etags.get(path, 0) + 1
 
+    def path_for_id(self, item_id: str) -> str | None:
+        for path, stored in self._ids.items():
+            if stored == item_id:
+                return path
+        return None
+
+    def item_id_for(self, path: str) -> str | None:
+        return self._ids.get(_norm(path))
+
     def _next_id(self) -> str:
         self._seq += 1
         return f"item-{self._seq}"
@@ -162,3 +187,18 @@ def _path_from_url(url: str) -> str | None:
     rest = url.split(marker, 1)[1]
     rest = rest.split(":/", 1)[0].rstrip(":")
     return _norm(rest)
+
+
+def _item_from_url(url: str) -> tuple[str, bool] | None:
+    marker = "/me/drive/items/"
+    if marker not in url:
+        return None
+    rest = url.split(marker, 1)[1]
+    rest = rest.split("?", 1)[0]
+    if rest.endswith("/content"):
+        item_id = rest[: -len("/content")].rstrip("/")
+        return (item_id, True) if item_id else None
+    item_id = rest.rstrip("/")
+    if not item_id or "/" in item_id:
+        return None
+    return item_id, False

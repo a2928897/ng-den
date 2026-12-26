@@ -92,6 +92,41 @@ async def test_download_follows_graph_redirect(settings, fake_graph, token_store
     assert content == "hello poc"
 
 
+async def test_download_by_id_follows_graph_redirect(settings, token_store):
+    from urllib.parse import unquote
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = unquote(str(request.url))
+        if request.url.host == "login.microsoftonline.com":
+            return httpx.Response(
+                200,
+                json={"access_token": "fake-access-token", "refresh_token": "fake-refresh-token", "expires_in": 3600},
+            )
+        if "/download/" in url:
+            return httpx.Response(200, text="hello by id")
+        if url.endswith("/me/drive/items/item-42/content"):
+            return httpx.Response(
+                302,
+                headers={"Location": "https://graph.microsoft.com/v1.0/download/poc-id.txt"},
+            )
+        if url.endswith("/me/drive/items/item-42"):
+            return httpx.Response(200, json={"id": "item-42", "name": "poc-id.txt", "eTag": '"etag-id"'})
+        return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+
+    token_store.save_refresh_token("seed-refresh-token")
+    client = httpx.AsyncClient(
+        base_url="https://graph.microsoft.com/v1.0",
+        transport=httpx.MockTransport(handler),
+        timeout=10.0,
+    )
+    auth = MicrosoftAuthService(settings, token_store, client)
+    adapter = OneDriveAdapter(auth, client)
+    item = await adapter.get_item_by_id("item-42")
+    content = await adapter.download_text_by_id("item-42")
+    assert item.id == "item-42"
+    assert content == "hello by id"
+
+
 async def test_authorize_url_roundtrip_state(settings, fake_graph, token_store):
     client = make_http_client(fake_graph)
     auth = MicrosoftAuthService(settings, token_store, client)
