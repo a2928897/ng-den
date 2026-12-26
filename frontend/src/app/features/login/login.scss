@@ -1,36 +1,3 @@
-.auth-page {
-  max-width: 24rem;
-  margin: 0 auto;
-  padding: 48px 16px;
-  display: grid;
-  gap: 16px;
-}
-
-h1,
-p {
-  margin: 0;
-}
-
-form,
-label {
-  display: grid;
-  gap: 8px;
-}
-
-input {
-  min-height: 48px;
-  padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid var(--mat-sys-outline);
-  background: var(--mat-sys-surface);
-  color: inherit;
-  font: inherit;
-}
-
-button {
-  min-height: 48px;
-}
-
-.field-error {
-  color: var(--mat-sys-error);
+:host {
+  display: block;
 }

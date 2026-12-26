@@ -1,7 +1,7 @@
 .status {
   display: grid;
   gap: 12px;
-  padding: 24px 0;
+  margin: 16px 0;
 }
 
 .status h2,
@@ -16,8 +16,13 @@ button {
 
 .skeleton {
   height: 88px;
-  border-radius: 12px;
-  background: var(--mat-sys-surface-container-high);
+  border-radius: 16px;
+  background: linear-gradient(
+    90deg,
+    var(--mat-sys-surface-container-high),
+    var(--mat-sys-surface-container-highest),
+    var(--mat-sys-surface-container-high)
+  );
 }
 
 .skeleton.short {

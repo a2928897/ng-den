@@ -50,6 +50,11 @@ jobs:
           cp dist/frontend/browser/index.html dist/frontend/browser/404.html
           touch dist/frontend/browser/.nojekyll
           grep -q '<base href="/ng-den/">' dist/frontend/browser/index.html
+          grep -q 'rel="manifest"' dist/frontend/browser/index.html
+          test -f dist/frontend/browser/manifest.webmanifest
+          test -f dist/frontend/browser/ngsw-worker.js
+          test -f dist/frontend/browser/icons/icon-192x192.png
+          test -f dist/frontend/browser/icons/icon-512x512.png
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'

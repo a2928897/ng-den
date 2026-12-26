@@ -1,20 +1,22 @@
 .markdown {
   max-width: 42rem;
-  line-height: 1.7;
+  line-height: 1.75;
 }
 
 .markdown :is(h1, h2, h3) {
-  line-height: 1.3;
+  line-height: 1.35;
+  font-family: '思源黑體';
 }
 
 .markdown pre {
   overflow: auto;
   padding: 12px;
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--mat-sys-surface-container);
 }
 
 .markdown img {
   max-width: 100%;
   height: auto;
+  border-radius: 12px;
 }

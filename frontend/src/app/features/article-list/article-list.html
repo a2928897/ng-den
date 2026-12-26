@@ -1,5 +1,6 @@
 <section>
-  <h1>文章</h1>
+  <p class="page-kicker">閱讀</p>
+  <h1 class="page-title">文章</h1>
   <app-page-status
     [loading]="catalog.loading()"
     [error]="catalog.error()"
@@ -12,7 +13,7 @@
     <ul>
       @for (article of catalog.articles(); track article.id) {
         <li>
-          <a [routerLink]="['/articles', article.id]">
+          <a class="card-link" [routerLink]="['/articles', article.id]">
             <strong>{{ article.title }}</strong>
             <span>{{ formatDay(article.createdAt) }} · {{ article.source }}</span>
             @if (article.summary) {

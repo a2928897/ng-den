@@ -21,6 +21,11 @@
 > 15. **擁有者路由由後端拒絕（2026-12-26）**：完整模式的 OneDrive／OAuth／inbox-sync／PoC 路由必須由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入 JWT 不能列出、寫入或中斷 OneDrive，也不能觸發 inbox sync。PoC 路由預設關閉。投遞模式對這些路由維持 404。公開投遞服務不對匿名呼叫者提供 `/docs`、`/redoc`、`/openapi.json`。
 > 16. **開源授權（2026-12-26）**：本專案的開源授權是 MIT。授權全文見根目錄 `LICENSE`。
 > 17. **GitHub Pages 閱讀器跨來源呼叫後端（2026-12-26）**：正式閱讀器部署於 GitHub Pages，與 Cloud Run 後端不同來源。完整模式 Backend 必須以環境變數 `CORS_ALLOWED_ORIGINS` 設定明確來源允許清單，允許 GitHub Pages 來源的實際請求與預檢（含 `Authorization`、`Content-Type`、`Idempotency-Key` 等前端會送出的標頭，以及閱讀器使用的 HTTP 方法）。前端送出憑證或授權標頭時不得使用 `*`。擁有者路由仍由 `OWNER_API_KEY` 保護。投遞模式不放寬公開文件或閱讀器路由。
+> 18. **閱讀器預設深色與精緻視覺（2026-12-26）**：閱讀器預設深色主題，供個人與家庭日常使用。登入、首頁、文章、圖片與帳號畫面需精緻、易讀。手機是主要畫面；平板直向與桌面也必須正確顯示（8.10、8.11）。
+> 19. **可安裝 PWA（2026-12-26）**：閱讀器必須可安裝到主畫面。需提供 web manifest、192 與 512 圖示、Service Worker；`start_url` 與 `scope` 必須在 GitHub Pages 的 `/ng-den/` 路徑下正確運作（8.4、8.9）。
+> 20. **主題切換列為後續（2026-12-26）**：明暗模式、主題色與字級切換仍是產品需求，但列為後續工作。目前版本預設深色，不提供切換介面（8.6）。
+> 21. **閱讀器字體只用思源黑體（2026-12-26）**：閱讀器所有文字字體必須是思源黑體（Source Han Sans／Noto Sans CJK）。不可使用 Noto Serif TC、Roboto 或其他文字字體（8.11）。
+> 22. **登入頁標語（2026-12-26）**：登入頁不可寫「家庭閱讀」。必須使用原文：你的數位內容小窩（8.11）。
 
 ## 核心定位
 
@@ -85,7 +90,7 @@ AI 的職責是**產生內容**，不是在閱讀時進行 RAG 問答（此界�
 | AI Dev Tooling | Angular CLI MCP Server | AI 取得最佳實踐、查文件、建置、測試 | 已決定 |
 | Frontend Hosting | GitHub Pages | PWA 靜態部署 | 規劃中 |
 | Offline Storage | IndexedDB + Cache Storage | 離線目錄、內容、互動紀錄與寫入佇列 | 規劃中 |
-| PWA | Angular Service Worker | 安裝、離線資源快取、版本更新 | 規劃中 |
+| PWA | Angular Service Worker | 安裝、離線資源快取、版本更新 | 已決定（第一版可安裝） |
 | Unit Test | Vitest（Angular CLI 預設） | 前端單元測試 | 已決定 |
 | E2E Test | Playwright | 端對端與效能回歸測試 | 已決定 |
 | Authentication（OneDrive） | Microsoft OAuth 2.0（擁有者） | Backend 存取 OneDrive | 待 PoC |
@@ -857,9 +862,11 @@ GitHub Flavored Markdown、程式碼語法高亮、Table、TOC、圖片顯示、
 
 | 設定 | 選項 | 預設 |
 |---|---|---|
-| 明暗模式 | 跟隨系統／淺色／深色 | 跟隨系統 |
-| 主題色 | 預設 6 組（例如 Azure、Violet、Rose、Green、Orange、Cyan），每組可指定 primary 與 tertiary palette | Azure |
+| 明暗模式 | 跟隨系統／淺色／深色 | 深色 |
+| 主題色 | 預設 6 組（例如 Azure、Violet、Rose、Green、Orange、Cyan），每組可指定 primary 與 tertiary palette | 深色暖金（目前版本固定） |
 | 字體大小 | 小／標準／大／特大 | 標準 |
+
+**目前版本（2026-12-26）**：閱讀器預設深色，不提供主題切換介面。上表明暗模式、主題色與字體大小的切換仍是後續需求，完成前不要在這一版加入切換器。目前版本所有文字字體只用思源黑體（Source Han Sans／Noto Sans CJK），不用 Roboto 或襯線字。
 
 實作方式：
 
@@ -955,6 +962,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 - 建置時設定正確的 `base-href`（若部署於子路徑）
 - GitHub Pages 不支援 SPA 路由回退，需將 `index.html` 複製為 `404.html`，讓直接開啟 `/gallery/img_…` 能正常載入
 - 安裝後的 PWA 由 Service Worker 處理導覽請求，深層連結離線也能開啟
+- 正式閱讀器部署於 `https://a2928897.github.io/ng-den/`。`index.html` 必須連結 `manifest.webmanifest`。Manifest 的 `start_url` 與 `scope` 必須落在 `/ng-den/` 內；使用相對路徑 `./`，讓本機 `/` 與 Pages `/ng-den/` 都能安裝。必須提供 192×192 與 512×512 圖示。
 - 正式閱讀器與 Cloud Run 後端不同來源。完整模式 Backend 必須允許 GitHub Pages 來源（`https://a2928897.github.io`）的跨來源請求與預檢；允許清單由環境變數 `CORS_ALLOWED_ORIGINS` 設定，倉庫不寫入真實後端網址。前端以 Bearer Token 呼叫 API，預檢必須允許 `Authorization`、`Content-Type`、`Idempotency-Key` 以及閱讀器使用的 `GET`／`POST`／`PUT`／`PATCH`／`DELETE`。有憑證或授權標頭時不得使用 `*`。CORS 只開放瀏覽器讀取回應，不取代登入、擁有者金鑰或 Cloud Run 呼叫權限。
 
 ### 8.10 響應式版面（2026-12-25 確認）
@@ -967,6 +975,17 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 - 手機（Compact）使用底部導覽列，目的地需有文字標籤；平板與桌面使用側邊 Navigation Rail。兩者不可同時顯示
 - 觸控目標至少 48×48px（見 8.4）
 - AI 實作此版面時遵循專案規則 `.cursor/rules/reader-ui-layout.mdc`
+
+### 8.11 預設深色與精緻視覺（2026-12-26 確認）
+
+閱讀器供個人與家庭日常使用，畫面需精緻、易讀。
+
+- **預設主題是深色**。目前版本固定深色，不跟隨系統切到淺色
+- 登入、首頁、文章清單、圖片清單、閱讀頁與帳號頁使用一致的深色表面、暖金強調色與清楚的空白狀態
+- 手機是主要畫面；平板直向與桌面也必須正確顯示（見 8.10）
+- 主題切換列為後續需求，見 8.6。目前版本不提供切換介面
+- **所有文字字體必須是思源黑體**（Source Han Sans／Noto Sans CJK）。標題、內文、按鈕、表單與 Markdown 都用同一套字；不可使用 Noto Serif TC、Roboto 或其他文字字體。圖示仍可用 Material Symbols
+- 登入頁標語必須是「你的數位內容小窩」，不可寫「家庭閱讀」
 
 ---
 
@@ -1238,7 +1257,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - Backend 採用單一服務、內部模組化
 - JSON Catalog 採增量更新與年度分割，並存放於 OneDrive
 - 前端採用 Angular 22（Standalone、Signals、Zoneless），以 Angular CLI MCP Server 作為 AI 開發工具鏈
-- UI 採用 Angular Material 3 + Angular Aria，支援主題色與明暗模式切換
+- UI 採用 Angular Material 3 + Angular Aria。目前版本預設深色；主題色與明暗模式切換列為後續需求（2026-12-26）
 - 流暢操作體驗是前端第一優先非功能需求，採 Local-first 設計
 - 圖片、說明、互動紀錄以 Content ID 關聯；互動資料依內容分檔，與 Catalog 分離
 - Inbox 統一日期收件、來源以檔名前綴（`muse--`／`grok--`）+ `source` 欄位追蹤；`/Content` 與 Catalog 不依來源分區，但依 `visibility` 分 Family／Private（細節見 `docs/CONTENT_SCHEMA.md`）
@@ -1257,6 +1276,11 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 擁有者 OneDrive／OAuth／inbox-sync／PoC 路由由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入 JWT 不能操作這些路由。PoC 路由預設關閉（2026-12-26）
 - 開源授權是 MIT（2026-12-26）
 - GitHub Pages 上的閱讀器必須能呼叫完整模式後端：以 `CORS_ALLOWED_ORIGINS` 設定明確來源允許清單，允許 Pages 來源的實際請求與預檢、前端授權標頭與閱讀器 HTTP 方法；有憑證或授權標頭時不得使用 `*`。擁有者路由仍由 `OWNER_API_KEY` 保護。投遞模式不因此放寬（2026-12-26）
+- 閱讀器預設深色，供個人與家庭使用；畫面需精緻。手機是主要畫面，平板直向與桌面也必須正確顯示（2026-12-26）
+- 閱讀器必須可安裝為 PWA：web manifest、192 與 512 圖示、Service Worker；`start_url` 與 `scope` 在 GitHub Pages `/ng-den/` 下正確運作（2026-12-26）
+- 主題切換（明暗、主題色、字級）列為後續需求。目前版本預設深色，不提供切換介面（2026-12-26）
+- 閱讀器所有文字字體只用思源黑體（Source Han Sans／Noto Sans CJK），不用 Noto Serif TC、Roboto 或其他文字字體（2026-12-26）
+- 登入頁標語是「你的數位內容小窩」，不寫「家庭閱讀」（2026-12-26）
 - AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
 
 ### 已選定方向，但仍需技術驗證
@@ -1281,7 +1305,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 10. 備份與災難恢復策略
 11. 最低限度的監控與告警
 12. 圖片說明是否允許在 App 內編輯（目前規劃僅 owner；影響 `meta.json` 寫入權限與版本紀錄）
-13. 預設主題色清單與品牌色
+13. 預設主題色清單與品牌色；主題切換介面列為後續工作，目前版本固定深色
 14. 成員資料的保留政策：成員停用或退出後，其留言保留、匿名化或刪除
 15. 是否為前後端申請同一個自訂網域（可讓 Refresh Token 改用 HttpOnly Cookie，安全性更好）
 
