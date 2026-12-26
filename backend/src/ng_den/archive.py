@@ -12,9 +12,12 @@ present. Incomplete groups stay in Inbox until the remaining images arrive.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
+import secrets
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -50,6 +53,10 @@ PREFIX_SOURCE = {
 IMAGE_EXTS = {"png", "jpg", "jpeg", "webp"}
 MEMBER_ID_RE = re.compile(r"^usr_[0-9A-HJKMNP-TV-Z]{26}$")
 STATE_PATH_SUFFIX = "/System/ingestion-state.json"
+LOCK_PATH_SUFFIX = "/System/archive.lock"
+DEFAULT_LOCK_TTL_SECONDS = 600.0
+DEFAULT_LOCK_WAIT_SECONDS = 300.0
+LOCK_POLL_SECONDS = 0.25
 
 
 class ArchiveArticleMeta(ArticleMeta):
@@ -130,33 +137,43 @@ class ArchiveJob:
         root: str,
         *,
         min_age_seconds: float = 0,
+        lock_ttl_seconds: float = DEFAULT_LOCK_TTL_SECONDS,
+        lock_wait_seconds: float = DEFAULT_LOCK_WAIT_SECONDS,
     ) -> None:
         self.adapter = adapter
         self.root = root.rstrip("/") or "/ng-den"
         self.min_age_seconds = min_age_seconds
+        self.lock_ttl_seconds = lock_ttl_seconds
+        self.lock_wait_seconds = lock_wait_seconds
         self._drive_id: str | None = None
         self._members_by_handle: dict[str, str] | None = None
         self._article_hash_index: dict[str, str] | None = None
 
     async def run(self) -> ArchiveResult:
         result = ArchiveResult()
-        state, state_etag = await self._load_state()
         await self._ensure_roots()
-        inbox = f"{self.root}/Inbox"
+        owner = await self._acquire_archive_lock()
         try:
-            children = await self.adapter.list_children(inbox)
-        except OneDriveError as exc:
-            if exc.status_code == 404:
-                return result
-            raise
+            # Reload after the cross-process lock so a writer that just
+            # finished is visible before this run assigns Content IDs.
+            state, state_etag = await self._load_state()
+            inbox = f"{self.root}/Inbox"
+            try:
+                children = await self.adapter.list_children(inbox)
+            except OneDriveError as exc:
+                if exc.status_code == 404:
+                    return result
+                raise
 
-        for child in sorted(children, key=lambda item: item.name):
-            if not child.is_folder or not DATE_FOLDER_RE.match(child.name):
-                continue
-            await self._archive_day(child.name, state, result)
+            for child in sorted(children, key=lambda item: item.name):
+                if not child.is_folder or not DATE_FOLDER_RE.match(child.name):
+                    continue
+                await self._archive_day(child.name, state, result)
 
-        await self._save_state(state, state_etag)
-        return result
+            await self._save_state(state, state_etag)
+            return result
+        finally:
+            await self._release_archive_lock(owner)
 
     async def _archive_day(self, day: str, state: dict[str, Any], result: ArchiveResult) -> None:
         folder = f"{self.root}/Inbox/{day}"
@@ -306,6 +323,8 @@ class ArchiveJob:
 
     async def _commit_prepared(self, prepared: _PreparedPair, state: dict[str, Any]) -> dict[str, Any]:
         existing_id = await self._reuse_content_id(prepared.kind, prepared.key, prepared.body_hash, state)
+        if existing_id is None and prepared.kind == "image":
+            existing_id = await self._reuse_archived_image(prepared)
         content_id = existing_id or new_id("art" if prepared.kind == "article" else "img")
         reused = existing_id is not None
         now = datetime.now(TAIPEI_TZ).isoformat()
@@ -382,6 +401,8 @@ class ArchiveJob:
         ordered = sorted(members, key=lambda member: member.group.order if member.group else 0)
         cover = ordered[0]
         existing_id = _reuse_group_content_id(ordered, state)
+        if existing_id is None:
+            existing_id = await self._reuse_archived_group(ordered)
         content_id = existing_id or new_id("img")
         reused = existing_id is not None
         now = datetime.now(TAIPEI_TZ).isoformat()
@@ -787,6 +808,143 @@ class ArchiveJob:
         for name in ("Content", "Catalog", "System"):
             await self.adapter.ensure_folder(f"{self.root}/{name}")
 
+    async def _acquire_archive_lock(self) -> str:
+        path = f"{self.root}{LOCK_PATH_SUFFIX}"
+        owner = secrets.token_hex(16)
+        deadline = time.monotonic() + max(self.lock_wait_seconds, 0)
+        while True:
+            now = datetime.now(timezone.utc)
+            payload = {
+                "schemaVersion": 1,
+                "owner": owner,
+                "acquiredAt": now.isoformat(),
+                "expiresAt": (now + timedelta(seconds=max(self.lock_ttl_seconds, 1))).isoformat(),
+            }
+            body = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+            try:
+                await self.adapter.upload_new_file(path, body.encode("utf-8"), "application/json; charset=utf-8")
+                stored, _ = await self._load_json(path, default=None)
+                if isinstance(stored, dict) and stored.get("owner") == owner:
+                    return owner
+            except OneDriveError as exc:
+                if exc.status_code != 409 and exc.code != "nameAlreadyExists":
+                    raise
+                existing, _ = await self._load_json(path, default=None)
+                if _lock_expired(existing, self.lock_ttl_seconds):
+                    try:
+                        await self.adapter.delete_item(path)
+                    except OneDriveError as delete_exc:
+                        if delete_exc.status_code != 404:
+                            raise
+                    continue
+            if time.monotonic() >= deadline:
+                raise OneDriveError(423, "archive lock is held by another writer")
+            await asyncio.sleep(LOCK_POLL_SECONDS)
+
+    async def _release_archive_lock(self, owner: str) -> None:
+        path = f"{self.root}{LOCK_PATH_SUFFIX}"
+        try:
+            stored, _ = await self._load_json(path, default=None)
+        except (OneDriveError, SubmissionError):
+            return
+        if isinstance(stored, dict) and stored.get("owner") == owner:
+            try:
+                await self.adapter.delete_item(path)
+            except OneDriveError as exc:
+                if exc.status_code != 404:
+                    raise
+
+    async def _reuse_archived_group(self, members: list[_PreparedPair]) -> str | None:
+        cover = members[0]
+        if cover.group is None:
+            return None
+        expected = {member.group.order: member.body_hash for member in members if member.group is not None}
+        if len(expected) != len(members):
+            return None
+        matches: list[tuple[str, str]] = []
+        catalog_root = _catalog_root(self.root, cover.visibility, cover.owner_id)
+        catalog_path = f"{catalog_root}/images-{cover.created_at.astimezone(TAIPEI_TZ).year}.json"
+        try:
+            _, items, _ = await self._load_catalog_file(catalog_path)
+        except SubmissionError:
+            items = []
+        for item in items:
+            content_id = item.get("id")
+            if not isinstance(content_id, str) or not _catalog_group_matches(item, cover):
+                continue
+            folder = _group_folder(self.root, cover, content_id)
+            if await self._group_hashes_match(folder, expected):
+                matches.append((str(item.get("updatedAt") or ""), content_id))
+        if not matches:
+            parent = _content_folder(self.root, cover.visibility, cover.owner_id, "Images", cover.created_at)
+            try:
+                children = await self.adapter.list_children(parent)
+            except OneDriveError as exc:
+                if exc.status_code == 404:
+                    return None
+                raise
+            for child in children:
+                if not child.is_folder or not child.name.startswith("img_"):
+                    continue
+                folder = f"{parent}/{child.name}"
+                meta, _ = await self._load_json(f"{folder}/meta.json", default=None)
+                if not isinstance(meta, dict) or not _archived_group_meta_matches(meta, cover):
+                    continue
+                if await self._group_hashes_match(folder, expected):
+                    matches.append((str(meta.get("updatedAt") or ""), child.name))
+        if not matches:
+            return None
+        matches.sort()
+        return matches[0][1]
+
+    async def _reuse_archived_image(self, prepared: _PreparedPair) -> str | None:
+        catalog_root = _catalog_root(self.root, prepared.visibility, prepared.owner_id)
+        catalog_path = f"{catalog_root}/images-{prepared.created_at.astimezone(TAIPEI_TZ).year}.json"
+        try:
+            _, items, _ = await self._load_catalog_file(catalog_path)
+        except SubmissionError:
+            items = []
+        matches: list[tuple[str, str]] = []
+        for item in items:
+            content_id = item.get("id")
+            if not isinstance(content_id, str) or item.get("type") != "image":
+                continue
+            if item.get("ownerMemberId") != prepared.owner_id:
+                continue
+            if (item.get("visibility") or "private") != prepared.visibility:
+                continue
+            if int(item.get("imageCount") or 1) > 1:
+                continue
+            folder = (
+                f"{_content_folder(self.root, prepared.visibility, prepared.owner_id, 'Images', prepared.created_at)}"
+                f"/{content_id}"
+            )
+            digest = await self._original_hash(folder)
+            if digest == prepared.body_hash:
+                matches.append((str(item.get("updatedAt") or ""), content_id))
+        if not matches:
+            return None
+        matches.sort()
+        return matches[0][1]
+
+    async def _group_hashes_match(self, folder: str, expected: dict[int, str]) -> bool:
+        for order, digest in expected.items():
+            archived = await self._original_hash(f"{folder}/{order:02d}")
+            if archived != digest:
+                return False
+        return True
+
+    async def _original_hash(self, folder: str) -> str | None:
+        for ext in ("jpg", "png", "webp"):
+            try:
+                data = await self.adapter.download_bytes(f"{folder}/original.{ext}")
+            except OneDriveError as exc:
+                if exc.status_code == 404:
+                    continue
+                raise
+            return hashlib.sha256(data).hexdigest()
+        return None
+
     async def _drive(self) -> str:
         if self._drive_id is None:
             drive = await self.adapter.get_drive()
@@ -1152,3 +1310,88 @@ def _article_body_path(root: str, item: dict[str, Any], content_id: str) -> str 
 
 def _image_content_type(ext: str) -> str:
     return {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[ext]
+
+
+def _lock_expired(payload: Any, ttl_seconds: float) -> bool:
+    if not isinstance(payload, dict):
+        return True
+    expires = payload.get("expiresAt")
+    if isinstance(expires, str):
+        try:
+            expires_at = datetime.fromisoformat(expires.replace("Z", "+00:00"))
+        except ValueError:
+            expires_at = None
+        else:
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            return datetime.now(timezone.utc) >= expires_at.astimezone(timezone.utc)
+    acquired = payload.get("acquiredAt")
+    if isinstance(acquired, str):
+        try:
+            acquired_at = datetime.fromisoformat(acquired.replace("Z", "+00:00"))
+        except ValueError:
+            return True
+        if acquired_at.tzinfo is None:
+            acquired_at = acquired_at.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - acquired_at.astimezone(timezone.utc)).total_seconds()
+        return age >= max(ttl_seconds, 1)
+    return True
+
+
+def _item_group_slug(item: dict[str, Any]) -> str | None:
+    slug = item.get("groupSlug")
+    if isinstance(slug, str) and slug:
+        return slug
+    group = item.get("group")
+    if isinstance(group, dict) and isinstance(group.get("slug"), str):
+        return group["slug"]
+    return None
+
+
+def _taipei_day(value: Any) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        created = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=TAIPEI_TZ)
+    return created.astimezone(TAIPEI_TZ).date().isoformat()
+
+
+def _catalog_group_matches(item: dict[str, Any], cover: _PreparedPair) -> bool:
+    if item.get("type") != "image" or cover.group is None:
+        return False
+    if item.get("ownerMemberId") != cover.owner_id:
+        return False
+    if (item.get("visibility") or "private") != cover.visibility:
+        return False
+    if _item_group_slug(item) != cover.group.slug:
+        return False
+    if _taipei_day(item.get("createdAt")) != cover.day:
+        return False
+    count = item.get("imageCount")
+    return count in (None, cover.group.total) or int(count or 0) == cover.group.total
+
+
+def _archived_group_meta_matches(meta: dict[str, Any], cover: _PreparedPair) -> bool:
+    if cover.group is None:
+        return False
+    if meta.get("ownerMemberId") != cover.owner_id:
+        return False
+    if (meta.get("visibility") or "private") != cover.visibility:
+        return False
+    if _taipei_day(meta.get("createdAt")) not in (None, cover.day):
+        return False
+    group = meta.get("group")
+    slug = group.get("slug") if isinstance(group, dict) else None
+    if slug != cover.group.slug:
+        return False
+    count = meta.get("imageCount")
+    return count in (None, cover.group.total) or int(count or 0) == cover.group.total
+
+
+def _group_folder(root: str, cover: _PreparedPair, content_id: str) -> str:
+    parent = _content_folder(root, cover.visibility, cover.owner_id, "Images", cover.created_at)
+    return f"{parent}/{content_id}"

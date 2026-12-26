@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -656,6 +657,81 @@ async def test_grouped_rerun_reuses_content_id(settings, token_store):
     assert folders == [f"{ROOT}/Content/Family/Images/2026/12/{content_id}"]
     catalog = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])
     assert [item["id"] for item in catalog["items"]] == [content_id]
+
+
+async def test_grouped_rerun_without_state_reuses_archived_files(settings, token_store):
+    graph = FakeArchiveGraph()
+    first_name = _put_grouped_image(graph, day="2026-12-25", slug="state-01", order=1)
+    second_name = _put_grouped_image(graph, day="2026-12-25", slug="state-02", order=2)
+    first_bytes = graph.files[f"{ROOT}/Inbox/2026-12-25/{first_name}.png"]
+    first_meta = graph.files[f"{ROOT}/Inbox/2026-12-25/{first_name}.meta.json"]
+    second_bytes = graph.files[f"{ROOT}/Inbox/2026-12-25/{second_name}.png"]
+    second_meta = graph.files[f"{ROOT}/Inbox/2026-12-25/{second_name}.meta.json"]
+
+    first = await _job(settings, token_store, graph).run()
+    content_id = first.archived[0]["contentId"]
+
+    graph.files[f"{ROOT}/System/ingestion-state.json"] = json.dumps(
+        {"schemaVersion": 1, "items": {}, "errors": []}
+    ).encode("utf-8")
+    graph.put(f"{ROOT}/Inbox/2026-12-25/{first_name}.png", first_bytes)
+    graph.put(f"{ROOT}/Inbox/2026-12-25/{first_name}.meta.json", first_meta)
+    graph.put(f"{ROOT}/Inbox/2026-12-25/{second_name}.png", second_bytes)
+    graph.put(f"{ROOT}/Inbox/2026-12-25/{second_name}.meta.json", second_meta)
+
+    second = await _job(settings, token_store, graph).run()
+
+    assert second.errors == []
+    assert second.reused[0]["contentId"] == content_id
+    folders = [
+        path
+        for path in graph.folders
+        if path.startswith(f"{ROOT}/Content/Family/Images/2026/12/img_") and path.count("/") == 7
+    ]
+    assert folders == [f"{ROOT}/Content/Family/Images/2026/12/{content_id}"]
+    catalog = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])
+    assert [item["id"] for item in catalog["items"]] == [content_id]
+
+
+async def test_overlapping_group_archive_writes_one_post(settings, token_store):
+    graph = FakeArchiveGraph()
+    first_name = _put_grouped_image(graph, day="2026-12-26", slug="race-01", order=1)
+    second_name = _put_grouped_image(
+        graph, day="2026-12-26", slug="race-02", order=2, color=(90, 40, 10)
+    )
+
+    first_job = ArchiveJob(
+        _adapter(settings, token_store, graph),
+        ROOT,
+        lock_wait_seconds=15,
+        lock_ttl_seconds=30,
+    )
+    second_job = ArchiveJob(
+        _adapter(settings, token_store, graph),
+        ROOT,
+        lock_wait_seconds=15,
+        lock_ttl_seconds=30,
+    )
+    first_result, second_result = await asyncio.gather(first_job.run(), second_job.run())
+
+    errors = first_result.errors + second_result.errors
+    assert errors == []
+    written = first_result.archived + first_result.reused + second_result.archived + second_result.reused
+    content_ids = {item["contentId"] for item in written}
+    assert len(content_ids) == 1
+    content_id = next(iter(content_ids))
+    folders = [
+        path
+        for path in graph.folders
+        if path.startswith(f"{ROOT}/Content/Family/Images/2026/12/img_") and path.count("/") == 7
+    ]
+    assert folders == [f"{ROOT}/Content/Family/Images/2026/12/{content_id}"]
+    catalog = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])
+    assert [item["id"] for item in catalog["items"]] == [content_id]
+    assert catalog["items"][0]["imageCount"] == 2
+    assert f"{ROOT}/Inbox/2026-12-26/{first_name}.png" not in graph.files
+    assert f"{ROOT}/Inbox/2026-12-26/{second_name}.png" not in graph.files
+    assert f"{ROOT}/System/archive.lock" not in graph.files
 
 
 async def test_group_catalog_failure_leaves_inbox_copies(settings, token_store):
