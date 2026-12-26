@@ -113,25 +113,85 @@ async def test_grouped_media_uses_frame_variant_ids(settings, token_store):
     assert _path_lookups(urls, "/02/display.webp") == []
 
 
-async def test_catalog_reread_uses_remembered_item_id(settings, token_store):
+async def test_first_catalog_read_uses_stored_item_id(settings, token_store):
     graph = FakeFamilyGraph()
     _seed_users(graph)
     _put_image(graph, visibility="family", owner=OWNER_ID, slug="family-gate", handle="owner")
     await _archive(settings, token_store, graph)
+    index = json.loads(graph.files[f"{ROOT}/System/catalog-ids.json"])
+    manifest_id = graph.item_id_for(f"{ROOT}/Catalog/family/manifest.json")
+    catalog_id = graph.item_id_for(f"{ROOT}/Catalog/family/images-2026.json")
 
     with _client(settings, token_store, graph) as client:
         tokens = _login(client, "member", MEMBER_PASSWORD)
+        graph.seen.clear()
+        manifest = client.get("/api/v1/catalog/family/manifest", headers=_auth(tokens))
+        catalog = client.get("/api/v1/catalog/family/images-2026.json", headers=_auth(tokens))
+        urls = _graph_urls(graph)
+
+    assert manifest.status_code == 200
+    assert catalog.status_code == 200
+    assert index["files"][f"{ROOT}/Catalog/family/manifest.json"]["itemId"] == manifest_id
+    assert index["files"][f"{ROOT}/Catalog/family/images-2026.json"]["itemId"] == catalog_id
+    assert _id_downloads(urls, manifest_id)
+    assert _id_downloads(urls, catalog_id)
+    assert _path_lookups(urls, "Catalog/family/manifest.json") == []
+    assert _path_lookups(urls, "Catalog/family/images-2026.json") == []
+
+
+async def test_missing_catalog_id_looks_up_path_once_and_persists_index(settings, token_store):
+    graph = FakeFamilyGraph()
+    _seed_users(graph)
+    _put_image(graph, visibility="family", owner=OWNER_ID, slug="family-gate", handle="owner")
+    await _archive(settings, token_store, graph)
+    catalog_path = f"{ROOT}/Catalog/family/images-2026.json"
+    catalog_before = graph.files[catalog_path]
+    del graph.files[f"{ROOT}/System/catalog-ids.json"]
+
+    with _client(settings, token_store, graph) as client:
+        tokens = _login(client, "member", MEMBER_PASSWORD)
+        graph.seen.clear()
         first = client.get("/api/v1/catalog/family/images-2026.json", headers=_auth(tokens))
-        catalog_id = graph.item_id_for(f"{ROOT}/Catalog/family/images-2026.json")
+        first_urls = _graph_urls(graph)
+        catalog_id = graph.item_id_for(catalog_path)
         graph.seen.clear()
         second = client.get("/api/v1/catalog/family/images-2026.json", headers=_auth(tokens))
-        urls = _graph_urls(graph)
+        second_urls = _graph_urls(graph)
 
     assert first.status_code == 200
     assert second.status_code == 200
-    assert catalog_id
-    assert _id_downloads(urls, catalog_id)
-    assert _path_lookups(urls, "Catalog/family/images-2026.json") == []
+    assert _path_lookups(first_urls, "Catalog/family/images-2026.json")
+    index = json.loads(graph.files[f"{ROOT}/System/catalog-ids.json"])
+    assert index["files"][catalog_path]["itemId"] == catalog_id
+    assert graph.files[catalog_path] == catalog_before
+    assert _id_downloads(second_urls, catalog_id)
+    assert _path_lookups(second_urls, "Catalog/family/images-2026.json") == []
+
+
+async def test_gone_catalog_id_falls_back_to_path_and_updates_index(settings, token_store):
+    graph = FakeFamilyGraph()
+    _seed_users(graph)
+    _put_image(graph, visibility="family", owner=OWNER_ID, slug="family-gate", handle="owner")
+    await _archive(settings, token_store, graph)
+    catalog_path = f"{ROOT}/Catalog/family/images-2026.json"
+    catalog_before = graph.files[catalog_path]
+    index_path = f"{ROOT}/System/catalog-ids.json"
+    index = json.loads(graph.files[index_path])
+    index["files"][catalog_path]["itemId"] = "gone-catalog-id"
+    graph.put(index_path, json.dumps(index, ensure_ascii=False))
+
+    with _client(settings, token_store, graph) as client:
+        tokens = _login(client, "member", MEMBER_PASSWORD)
+        graph.seen.clear()
+        catalog = client.get("/api/v1/catalog/family/images-2026.json", headers=_auth(tokens))
+        urls = _graph_urls(graph)
+
+    assert catalog.status_code == 200
+    assert any("/me/drive/items/gone-catalog-id" in url for url in urls)
+    assert _path_lookups(urls, "Catalog/family/images-2026.json")
+    updated = json.loads(graph.files[index_path])
+    assert updated["files"][catalog_path]["itemId"] == graph.item_id_for(catalog_path)
+    assert graph.files[catalog_path] == catalog_before
 
 
 async def test_missing_or_gone_id_falls_back_to_path_without_writing_catalog(settings, token_store):

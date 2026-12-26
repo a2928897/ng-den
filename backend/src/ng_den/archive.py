@@ -24,6 +24,7 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, ValidationError
 
+from ng_den.catalog_ids import record_catalog_file_ids
 from ng_den.ids import new_id
 from ng_den.ingest_validation import (
     ArticleMeta,
@@ -610,7 +611,8 @@ class ArchiveJob:
             items.append(item)
         revision += 1
         payload = {"schemaVersion": 1, "revision": revision, "items": items}
-        await self._put_json(path, payload, if_match=etag)
+        catalog_item = await self._put_json(path, payload, if_match=etag)
+        await record_catalog_file_ids(self.adapter, self.root, {path: catalog_item})
         await self._update_manifest(catalog_root, kind, year, filename, revision)
 
     async def _update_manifest(
@@ -636,7 +638,8 @@ class ArchiveJob:
         manifest["catalogVersion"] = int(manifest.get("catalogVersion") or 0) + 1
         manifest["latestYear"] = max(int(manifest.get("latestYear") or year), year)
         manifest["partitions"] = partitions
-        await self._put_json(path, manifest, if_match=etag)
+        manifest_item = await self._put_json(path, manifest, if_match=etag)
+        await record_catalog_file_ids(self.adapter, self.root, {path: manifest_item})
 
     async def _reuse_content_id(
         self, kind: str, key: str, body_hash: str, state: dict[str, Any]

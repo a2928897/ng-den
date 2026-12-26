@@ -7,6 +7,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
+from ng_den.catalog_ids import (
+    load_catalog_ids,
+    record_catalog_file_ids,
+    stored_catalog_item_id,
+)
 from ng_den.json_store import load_json_record
 from ng_den.onedrive import OneDriveAdapter, OneDriveError
 from ng_den.request_timing import elapsed_ms, record_catalog_files, record_locate
@@ -31,8 +36,6 @@ class LibraryService:
     def __init__(self, adapter: OneDriveAdapter, root: str) -> None:
         self.adapter = adapter
         self.root = root.rstrip("/") or "/ng-den"
-        # Catalog JSON does not store file item ids. Remember them on this
-        # instance after a path read. Reader GETs do not write OneDrive.
         self._catalog_item_ids: dict[str, str] = {}
         self._resolved_item_ids: dict[str, str] = {}
 
@@ -160,14 +163,40 @@ class LibraryService:
         return f"{self.root}/Catalog/private/{user_id}"
 
     async def _load_catalog_json(self, path: str, default: Any) -> tuple[Any, str | None]:
+        stored_id = await self._catalog_id_for(path)
         data, etag, item_id = await load_json_record(
-            self.adapter, path, default, item_id=self._catalog_item_ids.get(path)
+            self.adapter, path, default, item_id=stored_id
         )
         if item_id:
             self._catalog_item_ids[path] = item_id
+            if item_id != stored_id:
+                await self._persist_catalog_id(path, item_id, etag)
         elif data is None:
             self._catalog_item_ids.pop(path, None)
         return data, etag
+
+    async def _catalog_id_for(self, path: str) -> str | None:
+        remembered = self._catalog_item_ids.get(path)
+        if remembered:
+            return remembered
+        try:
+            index, _etag = await load_catalog_ids(self.adapter, self.root)
+        except OneDriveError:
+            return None
+        item_id = stored_catalog_item_id(index, path)
+        if item_id:
+            self._catalog_item_ids[path] = item_id
+        return item_id
+
+    async def _persist_catalog_id(self, path: str, item_id: str, etag: str | None) -> None:
+        # Catalog JSON writes from a reader GET are not safe: archive owns
+        # those files with If-Match and /System/archive.lock. The System
+        # index is a separate file and uses the same If-Match retry as
+        # other Backend JSON writes.
+        try:
+            await record_catalog_file_ids(self.adapter, self.root, {path: (item_id, etag)})
+        except OneDriveError:
+            return
 
     def _article_folder(self, item: dict[str, Any]) -> str:
         created = _created_at(item)
