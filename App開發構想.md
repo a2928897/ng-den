@@ -26,6 +26,9 @@
 > 20. **主題切換列為後續（2026-12-26）**：明暗模式、主題色與字級切換仍是產品需求，但列為後續工作。目前版本預設深色，不提供切換介面（8.6）。
 > 21. **閱讀器字體只用思源黑體（2026-12-26）**：閱讀器所有文字字體必須是思源黑體（Source Han Sans／Noto Sans CJK）。不可使用 Noto Serif TC、Roboto 或其他文字字體（8.11）。
 > 22. **登入頁標語（2026-12-26）**：登入頁不可寫「家庭閱讀」。必須使用原文：你的數位內容小窩（8.11）。
+> 23. **登入頁房子標誌（2026-12-26）**：登入表單上方顯示使用者提供的 ng-den 房子標誌原圖，不可重繪。手機、平板與桌面都必須正確顯示。深色主題與思源黑體維持不變（8.11）。
+> 24. **已登入開啟時的黑色啟動畫面（2026-12-26）**：若使用者已登入，App 開啟時第一個畫面是全黑背景，房子標誌置中。之後再進入 App（8.11）。
+> 25. **主畫面 App 圖示使用房子標誌（2026-12-26）**：手機主畫面圖示、PWA 圖示與 Apple Touch 圖示（含 180、192、512）都由同一張房子標誌產生。圓角房子在主畫面上必須可辨識（8.4、8.9）。
 
 ## 核心定位
 
@@ -830,6 +833,7 @@ GitHub Flavored Markdown、程式碼語法高亮、Table、TOC、圖片顯示、
 #### 原生 App 細節
 
 - `manifest.webmanifest`：`display: standalone`、App 圖示（含 maskable）、`theme_color` 隨主題切換
+- 手機主畫面、PWA 與 Apple Touch 圖示使用使用者提供的 ng-den 房子標誌原圖產生，不可重繪。至少提供 180、192 與 512。圓角房子在主畫面上必須可辨識
 - 使用 `env(safe-area-inset-*)` 處理瀏海與底部手勢區
 - `overscroll-behavior: contain` 避免整頁回彈；按鈕設定 `touch-action: manipulation` 移除點擊延遲
 - 觸控目標至少 48×48px（Material 3 規範）
@@ -962,7 +966,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 - 建置時設定正確的 `base-href`（若部署於子路徑）
 - GitHub Pages 不支援 SPA 路由回退，需將 `index.html` 複製為 `404.html`，讓直接開啟 `/gallery/img_…` 能正常載入
 - 安裝後的 PWA 由 Service Worker 處理導覽請求，深層連結離線也能開啟
-- 正式閱讀器部署於 `https://a2928897.github.io/ng-den/`。`index.html` 必須連結 `manifest.webmanifest`。Manifest 的 `start_url` 與 `scope` 必須落在 `/ng-den/` 內；使用相對路徑 `./`，讓本機 `/` 與 Pages `/ng-den/` 都能安裝。必須提供 192×192 與 512×512 圖示。
+- 正式閱讀器部署於 `https://a2928897.github.io/ng-den/`。`index.html` 必須連結 `manifest.webmanifest`。Manifest 的 `start_url` 與 `scope` 必須落在 `/ng-den/` 內；使用相對路徑 `./`，讓本機 `/` 與 Pages `/ng-den/` 都能安裝。必須提供 192×192 與 512×512 圖示。`index.html` 必須連結 Apple Touch 180 圖示。這些圖示由房子標誌原圖產生。
 - 正式閱讀器與 Cloud Run 後端不同來源。完整模式 Backend 必須允許 GitHub Pages 來源（`https://a2928897.github.io`）的跨來源請求與預檢；允許清單由環境變數 `CORS_ALLOWED_ORIGINS` 設定，倉庫不寫入真實後端網址。前端以 Bearer Token 呼叫 API，預檢必須允許 `Authorization`、`Content-Type`、`Idempotency-Key` 以及閱讀器使用的 `GET`／`POST`／`PUT`／`PATCH`／`DELETE`。有憑證或授權標頭時不得使用 `*`。CORS 只開放瀏覽器讀取回應，不取代登入、擁有者金鑰或 Cloud Run 呼叫權限。
 
 ### 8.10 響應式版面（2026-12-25 確認）
@@ -986,6 +990,9 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 - 主題切換列為後續需求，見 8.6。目前版本不提供切換介面
 - **所有文字字體必須是思源黑體**（Source Han Sans／Noto Sans CJK）。標題、內文、按鈕、表單與 Markdown 都用同一套字；不可使用 Noto Serif TC、Roboto 或其他文字字體。圖示仍可用 Material Symbols
 - 登入頁標語必須是「你的數位內容小窩」，不可寫「家庭閱讀」
+- 登入表單上方顯示使用者提供的 ng-den 房子標誌原圖，不可重繪。手機、平板與桌面都必須正確顯示
+- 若使用者已登入，App 開啟時第一個畫面是全黑背景，房子標誌置中；之後再進入 App
+- 手機主畫面 App 圖示使用同一張房子標誌。PWA 與 Apple Touch 圖示含 180、192、512。圓角房子在主畫面上必須可辨識
 
 ---
 
@@ -1281,6 +1288,9 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 主題切換（明暗、主題色、字級）列為後續需求。目前版本預設深色，不提供切換介面（2026-12-26）
 - 閱讀器所有文字字體只用思源黑體（Source Han Sans／Noto Sans CJK），不用 Noto Serif TC、Roboto 或其他文字字體（2026-12-26）
 - 登入頁標語是「你的數位內容小窩」，不寫「家庭閱讀」（2026-12-26）
+- 登入表單上方顯示使用者提供的 ng-den 房子標誌原圖，不可重繪（2026-12-26）
+- 若使用者已登入，App 開啟時第一個畫面是全黑背景，房子標誌置中，之後再進入 App（2026-12-26）
+- 手機主畫面、PWA 與 Apple Touch 圖示使用同一張房子標誌，含 180、192、512；圓角房子在主畫面上必須可辨識（2026-12-26）
 - AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
 
 ### 已選定方向，但仍需技術驗證

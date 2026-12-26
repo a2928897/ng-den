@@ -53,8 +53,10 @@ jobs:
           grep -q 'rel="manifest"' dist/frontend/browser/index.html
           test -f dist/frontend/browser/manifest.webmanifest
           test -f dist/frontend/browser/ngsw-worker.js
+          test -f dist/frontend/browser/icons/icon-180x180.png
           test -f dist/frontend/browser/icons/icon-192x192.png
           test -f dist/frontend/browser/icons/icon-512x512.png
+          test -f dist/frontend/browser/ng-den-logo.jpg
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'

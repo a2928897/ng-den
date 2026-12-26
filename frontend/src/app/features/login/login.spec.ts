@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideRouter } from '@angular/router';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Login } from './login';
 
@@ -8,6 +10,7 @@ describe('Login', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [Login],
+      providers: [provideHttpClient(), provideRouter([])],
     }).compileComponents();
 
     fixture = TestBed.createComponent(Login);
@@ -17,5 +20,13 @@ describe('Login', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('shows the house logo above the login form', () => {
+    const image = fixture.nativeElement.querySelector('.auth-logo') as HTMLImageElement | null;
+    const form = fixture.nativeElement.querySelector('form');
+    expect(image).toBeTruthy();
+    expect(image?.getAttribute('ngSrc') ?? image?.getAttribute('src')).toContain('ng-den-logo.jpg');
+    expect(image && form && image.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

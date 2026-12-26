@@ -11,8 +11,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="ng-den" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192x192.png" />
     <link rel="icon" type="image/x-icon" href="favicon.ico" />
-    <link rel="apple-touch-icon" href="icons/icon-180x180.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180x180.png" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="source-han-sans.css" data-beasties-skip />
@@ -20,8 +21,39 @@
       href="https://fonts.googleapis.com/icon?family=Material+Symbols+Outlined"
       rel="stylesheet"
     />
+    <style>
+      html.boot-pending,
+      html.boot-pending body {
+        background: #000;
+      }
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        display: none;
+        place-items: center;
+        background: #000;
+      }
+      html.boot-pending #boot-splash {
+        display: grid;
+      }
+      #boot-splash img {
+        width: min(56vw, 16rem);
+        height: auto;
+      }
+    </style>
+    <script>
+      try {
+        if (localStorage.getItem('ng-den.refreshToken')) {
+          document.documentElement.classList.add('boot-pending');
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body>
+    <div id="boot-splash">
+      <img src="ng-den-logo.jpg" alt="ng-den 房子標誌" width="256" height="256" />
+    </div>
     <app-root></app-root>
     <noscript>請開啟 JavaScript 以使用 ng-den。</noscript>
   </body>

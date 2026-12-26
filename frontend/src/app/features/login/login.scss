@@ -1,3 +1,20 @@
 :host {
   display: block;
 }
+
+.auth-logo {
+  width: min(42vw, 10.5rem);
+  height: auto;
+  justify-self: center;
+}
+
+.auth-brand {
+  justify-content: center;
+  text-align: center;
+}
+
+@media (min-width: 600px) {
+  .auth-logo {
+    width: min(28vw, 12rem);
+  }
+}
