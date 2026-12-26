@@ -36,3 +36,5 @@ npm run build
 ```
 
 GitHub Pages 建置使用 `--base-href /ng-den/`，發布網址為 `https://a2928897.github.io/ng-den/`。
+
+正式建置會產生 `manifest.webmanifest`、192／512 圖示與 Angular Service Worker。Manifest 的 `start_url` 與 `scope` 使用相對路徑 `./`，因此本機根路徑與 GitHub Pages 的 `/ng-den/` 都能安裝。Service Worker 只在正式建置啟用。

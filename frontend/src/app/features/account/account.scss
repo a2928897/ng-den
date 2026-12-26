@@ -1,7 +1,16 @@
-section {
+.account {
   display: grid;
-  gap: 12px;
+  gap: 16px;
   max-width: 28rem;
+}
+
+.profile {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 18px;
+  background: var(--mat-sys-surface-container);
+  border: 1px solid var(--mat-sys-outline-variant);
 }
 
 h1,

@@ -1,5 +1,6 @@
 <section>
-  <h1>圖片</h1>
+  <p class="page-kicker">影像</p>
+  <h1 class="page-title">圖片</h1>
   <app-page-status
     [loading]="catalog.loading()"
     [error]="catalog.error()"
@@ -19,7 +20,7 @@
               [alt]="image.alt || image.title"
               [width]="image.width"
               [height]="image.height"
-              [dominantColor]="image.dominantColor || '#c8c2b8'"
+              [dominantColor]="image.dominantColor || '#242b36'"
             />
             <strong>{{ image.title }}</strong>
             @if (image.caption) {

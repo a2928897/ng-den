@@ -1,5 +1,6 @@
-<section>
-  <h1>最近內容</h1>
+<section class="home">
+  <p class="page-kicker">今晚的書架</p>
+  <h1 class="page-title">最近內容</h1>
   <app-page-status
     [loading]="catalog.loading()"
     [error]="catalog.error()"
@@ -13,12 +14,15 @@
       <a routerLink="/articles">全部文章</a>
     </div>
     @if (recentArticles().length === 0) {
-      <p>目前沒有文章。</p>
+      <div class="empty-panel">
+        <h2>目前沒有文章</h2>
+        <p>家庭文章歸檔後會列在這裡。</p>
+      </div>
     } @else {
       <ul class="article-list">
         @for (article of recentArticles(); track article.id) {
           <li>
-            <a [routerLink]="['/articles', article.id]">
+            <a class="card-link" [routerLink]="['/articles', article.id]">
               <strong>{{ article.title }}</strong>
               <span>{{ formatDay(article.createdAt) }}</span>
               @if (article.summary) {
@@ -35,7 +39,10 @@
       <a routerLink="/gallery">全部圖片</a>
     </div>
     @if (recentImages().length === 0) {
-      <p>目前沒有圖片。</p>
+      <div class="empty-panel">
+        <h2>目前沒有圖片</h2>
+        <p>家庭圖片歸檔後會列在這裡。</p>
+      </div>
     } @else {
       <ul class="image-grid">
         @for (image of recentImages(); track image.id) {
@@ -47,7 +54,7 @@
                 [alt]="image.alt || image.title"
                 [width]="image.width"
                 [height]="image.height"
-                [dominantColor]="image.dominantColor || '#c8c2b8'"
+                [dominantColor]="image.dominantColor || '#242b36'"
               />
               <span>{{ image.title }}</span>
             </a>

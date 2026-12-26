@@ -16,7 +16,7 @@ export class ProtectedImage {
   readonly alt = input('');
   readonly width = input<number | undefined>(undefined);
   readonly height = input<number | undefined>(undefined);
-  readonly dominantColor = input('#c8c2b8');
+  readonly dominantColor = input('#242b36');
 
   protected readonly src = signal<string | null>(null);
   protected readonly failed = signal(false);

@@ -2,7 +2,12 @@
 <div class="shell" [class.rail-layout]="layout.useRail()">
   @if (layout.useRail()) {
     <nav class="rail" aria-label="主要導覽">
-      <p class="brand">ng-den</p>
+      <div class="rail-brand">
+        <span class="mark" aria-hidden="true">
+          <span class="material-symbols-outlined">cottage</span>
+        </span>
+        <p class="brand">ng-den</p>
+      </div>
       @for (item of destinations; track item.path) {
         <a
           class="rail-item"
@@ -19,7 +24,16 @@
 
   <div class="main-column">
     <header class="topbar">
-      <p class="brand">ng-den</p>
+      @if (!layout.useRail()) {
+        <div class="brand-lockup">
+          <span class="mark" aria-hidden="true">
+            <span class="material-symbols-outlined">cottage</span>
+          </span>
+          <p class="brand">ng-den</p>
+        </div>
+      } @else {
+        <p class="brand-quiet">家庭閱讀</p>
+      }
       @if (auth.member(); as member) {
         <p class="who">{{ member.displayName }}</p>
       }

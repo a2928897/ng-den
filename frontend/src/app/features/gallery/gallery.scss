@@ -1,5 +1,6 @@
-h1 {
-  margin: 0 0 16px;
+:host {
+  display: grid;
+  gap: 16px;
 }
 
 ul {
@@ -8,7 +9,7 @@ ul {
   padding: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
 }
 
 a {
@@ -17,6 +18,15 @@ a {
   gap: 8px;
   color: inherit;
   text-decoration: none;
+}
+
+strong {
+  font: var(--mat-sys-title-small);
+}
+
+span {
+  color: var(--mat-sys-on-surface-variant);
+  font: var(--mat-sys-body-small);
 }
 
 @media (min-width: 600px) {

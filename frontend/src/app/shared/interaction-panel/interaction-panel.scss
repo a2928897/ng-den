@@ -1,6 +1,9 @@
 .panel {
   display: grid;
   gap: 12px;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--mat-sys-surface-container);
 }
 
 h2,
@@ -67,13 +70,9 @@ p {
 textarea {
   min-height: 96px;
   padding: 12px;
-  border-radius: 8px;
+  border-radius: 12px;
   border: 1px solid var(--mat-sys-outline);
   background: var(--mat-sys-surface);
   color: inherit;
   font: inherit;
-}
-
-.field-error {
-  color: var(--mat-sys-error);
 }
