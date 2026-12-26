@@ -28,5 +28,6 @@ describe('Login', () => {
     expect(image).toBeTruthy();
     expect(image?.getAttribute('ngSrc') ?? image?.getAttribute('src')).toContain('ng-den-logo.jpg');
     expect(image && form && image.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(image && getComputedStyle(image).borderRadius).toBe('22%');
   });
 });
