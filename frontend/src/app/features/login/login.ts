@@ -1,3 +1,4 @@
+import { NgOptimizedImage } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 import { FormField, form, required, submit } from '@angular/forms/signals';
 import { MatButtonModule } from '@angular/material/button';
@@ -6,7 +7,7 @@ import { Auth } from '../../core/auth';
 
 @Component({
   selector: 'app-login',
-  imports: [FormField, MatButtonModule],
+  imports: [FormField, MatButtonModule, NgOptimizedImage],
   templateUrl: './login.html',
   styleUrl: './login.scss',
 })
