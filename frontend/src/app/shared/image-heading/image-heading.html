@@ -1,0 +1,8 @@
+<div class="heading" [class.detail]="rank() === 'h1'">
+  @if (rank() === 'h1') {
+    <h1>{{ shortTitle() }}</h1>
+  } @else {
+    <strong>{{ shortTitle() }}</strong>
+  }
+  <time [attr.datetime]="createdAt()">{{ uploadDate() }}</time>
+</div>
