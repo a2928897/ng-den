@@ -12,7 +12,7 @@ import { ProtectedImage } from '../../shared/protected-image/protected-image';
 })
 export class Home {
   protected readonly catalog = inject(Catalog);
-  protected readonly recentArticles = computed(() => this.catalog.articles().slice(0, 5));
+  protected readonly recentArticles = computed(() => this.catalog.articles().slice(0, 3));
   protected readonly recentImages = computed(() => this.catalog.imageCards().slice(0, 6));
 
   constructor() {
