@@ -211,7 +211,9 @@ def create_app(
     member_store = MemberStore(
         adapter, settings.normalized_root, cache_ttl=settings.member_cache_ttl_sec
     )
-    library = LibraryService(adapter, settings.normalized_root)
+    library = LibraryService(
+        adapter, settings.normalized_root, cache_ttl=settings.catalog_cache_ttl_sec
+    )
     interactions = InteractionService(
         adapter,
         library,

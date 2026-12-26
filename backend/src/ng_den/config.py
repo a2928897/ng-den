@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     jwt_access_ttl_sec: int = 900
     jwt_refresh_ttl_sec: int = 2_592_000
     member_cache_ttl_sec: float = 60.0
+    catalog_cache_ttl_sec: float = 60.0
     login_max_failures: int = 5
     login_lock_sec: int = 900
     login_ip_limit_per_min: int = 10
