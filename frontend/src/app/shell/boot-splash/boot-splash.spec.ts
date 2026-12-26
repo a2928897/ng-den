@@ -22,5 +22,6 @@ describe('BootSplash', () => {
   it('shows the house logo on a black splash', () => {
     const image = fixture.nativeElement.querySelector('img') as HTMLImageElement | null;
     expect(image?.getAttribute('ngSrc') ?? image?.getAttribute('src')).toContain('ng-den-logo.jpg');
+    expect(image && getComputedStyle(image).borderRadius).toBe('22%');
   });
 });
