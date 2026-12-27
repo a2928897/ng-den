@@ -1,0 +1,33 @@
+<div class="tag-filter">
+  <div class="toolbar">
+    <button type="button" (click)="toggle()" [attr.aria-expanded]="open()" aria-controls="tag-filter-panel">
+      篩選
+    </button>
+    @if (selected()) {
+      <p class="result-count">標籤「{{ selected() }}」· 共 {{ resultCount() ?? 0 }} 筆</p>
+      <a [routerLink]="listPath()" (click)="close()">清除篩選</a>
+    }
+  </div>
+  @if (open()) {
+    <div id="tag-filter-panel" class="panel">
+      @if (tags().length) {
+        <ul>
+          @for (tag of tags(); track tag) {
+            <li>
+              <a
+                [routerLink]="listPath()"
+                [queryParams]="{ tag }"
+                [class.active]="tag === selected()"
+                (click)="close()"
+              >
+                {{ tag }}
+              </a>
+            </li>
+          }
+        </ul>
+      } @else {
+        <p>目前沒有可篩選的標籤。</p>
+      }
+    </div>
+  }
+</div>

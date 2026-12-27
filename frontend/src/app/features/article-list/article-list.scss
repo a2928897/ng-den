@@ -19,6 +19,11 @@ ul {
   color: var(--mat-sys-primary);
 }
 
+.empty-filter {
+  margin: 0;
+  color: var(--mat-sys-on-surface-variant);
+}
+
 @media (min-width: 840px) {
   ul {
     max-width: 46rem;

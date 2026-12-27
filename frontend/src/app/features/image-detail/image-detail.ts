@@ -89,6 +89,26 @@ export class ImageDetail implements OnInit {
   protected readonly createdAt = computed(
     () => this.currentSlide()?.catalog.createdAt ?? this.image()?.catalog.createdAt ?? '',
   );
+  protected readonly tags = computed(() => {
+    const seen = new Set<string>();
+    const tags: string[] = [];
+    const image = this.image();
+    const sources = this.slides().length
+      ? this.slides().map((slide) => slide.catalog)
+      : image
+        ? [image.catalog]
+        : [];
+    for (const item of sources) {
+      for (const tag of item.tags ?? []) {
+        const normalized = tag.trim();
+        if (normalized && !seen.has(normalized)) {
+          seen.add(normalized);
+          tags.push(normalized);
+        }
+      }
+    }
+    return tags;
+  });
 
   constructor() {
     effect(() => {

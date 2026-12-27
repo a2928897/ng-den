@@ -48,10 +48,12 @@
         @if (description()) {
           <app-markdown-view [markdown]="description()" />
         }
-        @if (current.catalog.tags.length) {
+        @if (tags().length) {
           <ul class="tags">
-            @for (tag of current.catalog.tags; track tag) {
-              <li>{{ tag }}</li>
+            @for (tag of tags(); track tag) {
+              <li>
+                <a [routerLink]="['/gallery']" [queryParams]="{ tag }">{{ tag }}</a>
+              </li>
             }
           </ul>
         }
