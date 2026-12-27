@@ -21,6 +21,54 @@ from ng_den.onedrive import NotAuthorizedError, OneDriveAdapter, OneDriveError
 
 log = logging.getLogger("ng_den.inbox_sync")
 
+
+class ArchiveAfterIngest:
+    """Run Inbox archive after the ingest reply, coalescing overlapping kicks."""
+
+    def __init__(self, sync: InboxSync) -> None:
+        self.sync = sync
+        self._task: asyncio.Task[None] | None = None
+        self._rerun = False
+
+    def kick(self) -> None:
+        if self._task is not None and not self._task.done():
+            self._rerun = True
+            return
+        self._rerun = False
+        self._task = asyncio.create_task(self._run(), name="archive-after-ingest")
+
+    async def wait(self) -> None:
+        task = self._task
+        if task is not None:
+            await task
+
+    async def aclose(self) -> None:
+        self._rerun = False
+        task = self._task
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        self._task = None
+
+    async def _run(self) -> None:
+        try:
+            while True:
+                self._rerun = False
+                try:
+                    await self.sync.run(trigger="ingest", min_age_seconds=0)
+                except Exception:
+                    log.exception("ingest archive follow-up failed")
+                if not self._rerun:
+                    return
+        finally:
+            self._task = None
+            if self._rerun:
+                self.kick()
+
 TAIPEI_TZ = timezone(timedelta(hours=8))
 DELTA_TOKEN_SUFFIX = "/System/delta-token.json"
 SYNC_HISTORY_SUFFIX = "/System/sync-history.json"

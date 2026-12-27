@@ -164,6 +164,66 @@ def test_ingest_mode_hides_http_sync(settings, token_store):
     assert health.json()["mode"] == "ingest"
 
 
+async def test_ingest_reply_does_not_wait_for_archive(settings, token_store, monkeypatch):
+    graph = FakeArchiveGraph()
+    registry = AgentRegistry()
+    record, key = new_agent_record(
+        member_id=OWNER,
+        member_handle="owner",
+        member_name="Owner",
+        source="meta-muse",
+        note=None,
+    )
+    registry.agents.append(record)
+    token_store.save_refresh_token("seed-refresh-token")
+    cfg = settings.model_copy(update={"archive_after_ingest": True, "app_mode": "ingest"})
+    http = httpx.AsyncClient(
+        base_url="https://graph.microsoft.com/v1.0",
+        transport=httpx.MockTransport(graph.handler),
+        timeout=10.0,
+    )
+    app = create_app(
+        cfg,
+        http_client=http,
+        token_store=token_store,
+        agent_registry_source=InMemoryRegistrySource(registry),
+    )
+    gate = asyncio.Event()
+    original_run = InboxSync.run
+
+    async def blocked_run(self, **kwargs):
+        await gate.wait()
+        return await original_run(self, **kwargs)
+
+    monkeypatch.setattr(InboxSync, "run", blocked_run)
+    payload = {
+        "kind": "article",
+        "date": "2026-12-26",
+        "slug": "muse-fast-reply",
+        "meta": {"schemaVersion": 1, "title": "Muse fast reply", "tags": ["life"]},
+        "file": {"contentBase64": base64.b64encode(b"# Fast\n").decode("ascii")},
+    }
+    inbox_body = f"{ROOT}/Inbox/2026-12-26/muse--owner--private--muse-fast-reply.md"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        pending = asyncio.create_task(
+            client.post(
+                "/api/v1/ingest/items",
+                headers={"Authorization": f"Bearer {key}"},
+                json=payload,
+            )
+        )
+        response = await asyncio.wait_for(pending, timeout=2)
+        assert response.status_code == 201, response.text
+        assert inbox_body in graph.files
+        gate.set()
+        for _ in range(50):
+            if inbox_body not in graph.files:
+                break
+            await asyncio.sleep(0.02)
+    await http.aclose()
+    assert inbox_body not in graph.files
+
+
 async def test_ingest_upload_archives_without_manual_cli(settings, token_store):
     graph = FakeArchiveGraph()
     registry = AgentRegistry()
@@ -201,9 +261,13 @@ async def test_ingest_upload_archives_without_manual_cli(settings, token_store):
             headers={"Authorization": f"Bearer {key}"},
             json=payload,
         )
+        assert response.status_code == 201, response.text
+        inbox_body = f"{ROOT}/Inbox/2026-12-26/muse--owner--private--muse-auto.md"
+        for _ in range(50):
+            if inbox_body not in graph.files:
+                break
+            await asyncio.sleep(0.02)
     await http.aclose()
-    assert response.status_code == 201, response.text
-    inbox_body = f"{ROOT}/Inbox/2026-12-26/muse--owner--private--muse-auto.md"
     assert inbox_body not in graph.files
     articles = [
         path
