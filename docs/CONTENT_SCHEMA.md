@@ -80,7 +80,7 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
   "schemaVersion": 1,
   "title": "GitHub Copilot Agent 架構解析",
   "summary": "解析 Copilot Agent 的工具呼叫與上下文管理設計。",
-  "tags": ["GitHub", "Copilot", "AI Agent"],
+  "tags": ["技術文章", "GitHub", "Copilot", "AI Agent", "工具呼叫"],
   "source": "meta-muse",
   "createdAt": "2026-12-24T08:00:00+08:00",
   "generation": {
@@ -94,7 +94,7 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
 |---|---|---|
 | `schemaVersion` | 是 | 固定 `1` |
 | `title` | 是 | 文章標題 |
-| `tags` | 是 | 至少 1 個（最多 20 個）；使用者可指定，未指定由 AI 自動標記（建議優先選用 `AI知識`、`技術文章`、`娛樂`、`生活`、`旅遊`、`閱讀筆記` 等常用標籤，亦可自由新增）；後端自動去空白與去重，未來 App 亦支援事後編輯 |
+| `tags` | 是 | 後端至少 1 個（最多 20 個）。Muse 投遞時至少 5 個，並盡量細化到主題、產品、公司、技術、角色或場景；大類如 `AI知識`、`技術文章`、`娛樂`、`生活`、`旅遊`、`閱讀筆記` 最多當其中 1 個。使用者可指定，未指定由 AI 自動標記；後端自動去空白與去重，未來 App 亦支援事後編輯 |
 | `source` | 是 | 必須與檔名前綴對應（見對照表） |
 | `summary` | 否 | 清單畫面摘要，≤ 160 字元；有值才寫入 Catalog |
 | `createdAt` | 否 | ISO 8601（含時區）；缺值時後端以資料夾日期的台北時間 00:00 補齊 |
@@ -111,7 +111,7 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
   "caption": "黃昏逆光下的山門與石階，強調層次與空氣感。",
   "alt": "夕陽從山門後方照射，石階向上延伸至紅色山門",
   "description": "## 畫面重點\n\n山門位於畫面上方三分之一……\n\n## 構圖技巧\n\n- 逆光剪影\n- 引導線（石階）",
-  "tags": ["庭院", "建築", "黃昏"],
+  "tags": ["庭院", "建築", "黃昏", "逆光", "山門"],
   "source": "meta-muse",
   "createdAt": "2026-12-24T18:30:00+08:00",
   "generation": {
@@ -127,7 +127,7 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
 | `caption` | 是 | 80 字 | 一句話說明，顯示於卡片與詳情頁 |
 | `alt` | 是 | 125 字 | 無障礙替代文字 |
 | `description` | 是 | — | 完整說明，GitHub Flavored Markdown；前端顯示前必須 sanitize |
-| `tags` | 是 | — | 至少 1 個 |
+| `tags` | 是 | — | 後端至少 1 個；Muse 投遞時至少 5 個並盡量細化 |
 | `source` | 是 | — | 必須與檔名前綴一致 |
 | `createdAt` | 否 | — | ISO 8601；缺值規則同文章 |
 | `generation` | 否 | — | 產出追溯資訊 |
@@ -202,7 +202,7 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
   "summary": "解析 Copilot Agent 的工具呼叫與上下文管理設計。",
   "createdAt": "2026-12-24T08:00:00+08:00",
   "updatedAt": "2026-12-24T08:00:00+08:00",
-  "tags": ["GitHub", "Copilot", "AI Agent"],
+  "tags": ["技術文章", "GitHub", "Copilot", "AI Agent", "工具呼叫"],
   "source": "meta-muse",
   "visibility": "family",
   "ownerMemberId": "usr_01JFX000000000000000000001",
@@ -227,7 +227,7 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
   "alt": "夕陽從山門後方照射，石階向上延伸至紅色山門",
   "createdAt": "2026-12-24T18:30:00+08:00",
   "updatedAt": "2026-12-24T18:30:00+08:00",
-  "tags": ["庭院", "建築", "黃昏"],
+  "tags": ["庭院", "建築", "黃昏", "逆光", "山門"],
   "source": "meta-muse",
   "visibility": "private",
   "ownerMemberId": "usr_01JFX000000000000000000001",
@@ -343,7 +343,7 @@ Catalog 只保存列表畫面需要的資訊與位置，不保存本體與完整
 - 無法判斷 → 一律 private，並列入報告「需人工複查」清單，等擁有者確認後再改
 
 【每篇文章必須附 muse--{memberHandle}--{visibility}--{slug}.meta.json，欄位：】
-schemaVersion(固定1)、title、tags(至少1個)、source="meta-muse"、
+schemaVersion(固定1)、title、tags(至少5個，盡量細化)、source="meta-muse"、
 createdAt(ISO 8601 含時區，有就填)、summary(選填，≤160字)、
 generation{model, prompt}(有就填)
 不要填 id、revision、updatedAt（後端會補）
@@ -351,7 +351,7 @@ generation{model, prompt}(有就填)
 【每張圖片必須附 muse--{memberHandle}--{visibility}--{slug}.meta.json，欄位：】
 schemaVersion(固定1)、title、caption(一句話，≤80字)、
 alt(無障礙替代文字，≤125字)、description(完整說明，Markdown)、
-tags(至少1個)、source="meta-muse"、createdAt(有就填)、
+tags(至少5個，盡量細化)、source="meta-muse"、createdAt(有就填)、
 generation{model, prompt}(有就填)
 - 若圖片原本沒有說明文字，請依圖片內容撰寫 caption/alt/description，
   並在報告中把該圖片列入「需人工複查」清單
