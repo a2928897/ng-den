@@ -43,7 +43,8 @@
 > 37. **登入後首次出圖（2026-12-27）**：登入或換發 Token 之後，閱讀器先讀圖片 Catalog 並顯示首頁圖片，不必等文章 Catalog。同一分區的 `manifest.json` 只讀一次。Backend 依已保存的 item id 下載 Catalog 內容時，使用索引裡的 eTag，不再為了讀 eTag 另做一次 Graph metadata 請求（8.12、8.13）。
 > 38. **登入減少 OneDrive 往返（2026-12-27）**：成功登入時，若失敗次數已是 0 且沒有鎖定，不再重寫 `credentials.json`。同一執行個體記住 `members.json`、`credentials.json`、`refresh-sessions.json` 的 item id，之後改以下載內容，不再每次先查路徑。寫入既有系統檔時不再先確認資料夾（9.2）。
 > 39. **登入頁標語改寫（2026-12-27）**：登入頁標語改為「ng-den 您的數位內容小窩」，並刪除「登入 ng-den」。仍不可寫「家庭閱讀」（8.11）。
-> 40. **文章與圖片標籤篩選（2026-12-27）**：文章清單與圖片清單各自提供篩選。打開後列出該區已載入內容的標籤；點選一個標籤後，只顯示含該標籤的內容，並顯示一共多少筆。文章與圖片的篩選互不影響。在文章或圖片詳情點選標籤，會回到對應清單並完成該標籤查找。圖片以清單卡片計筆，同一組圖只算一筆（3.4）。
+> 40. **Muse 投遞標籤細化（2026-12-27）**：Meta Muse 投遞文章或圖片時，`tags` 至少 5 個，並盡量寫出可篩選的細主題。大類標籤最多保留 1 個。後端仍接受至少 1 個標籤，以免舊內容與其他來源無法歸檔。
+> 41. **文章與圖片標籤篩選（2026-12-27）**：文章清單與圖片清單各自提供篩選。打開後列出該區已載入內容的標籤；點選一個標籤後，只顯示含該標籤的內容，並顯示一共多少筆。文章與圖片的篩選互不影響。在文章或圖片詳情點選標籤，會回到對應清單並完成該標籤查找。圖片以清單卡片計筆，同一組圖只算一筆（3.4）。
 
 ## 核心定位
 
@@ -346,7 +347,7 @@ Library 的入口。
   "title": "GitHub Copilot Agent Architecture",
   "createdAt": "2026-12-17T08:00:00+08:00",
   "updatedAt": "2026-12-17T08:00:00+08:00",
-  "tags": ["GitHub", "Copilot", "AI Agent"],
+  "tags": ["技術文章", "GitHub", "Copilot", "AI Agent", "工具呼叫"],
   "source": "grok-bot",
   "storage": {
     "provider": "onedrive",
@@ -370,7 +371,7 @@ Library 的入口。
   "alt": "夕陽從山門後方照射，石階向上延伸至紅色山門",
   "createdAt": "2026-12-24T18:30:00+08:00",
   "updatedAt": "2026-12-24T18:30:00+08:00",
-  "tags": ["庭院", "建築", "黃昏"],
+  "tags": ["庭院", "建築", "黃昏", "逆光", "山門"],
   "source": "meta-muse",
   "width": 2048,
   "height": 1536,
@@ -465,7 +466,7 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
   "caption": "黃昏逆光下的山門與石階，強調層次與空氣感。",
   "alt": "夕陽從山門後方照射，石階向上延伸至紅色山門",
   "description": "## 畫面重點\n\n山門位於畫面上方三分之一……\n\n## 構圖技巧\n\n- 逆光剪影\n- 引導線（石階）",
-  "tags": ["庭院", "建築", "黃昏"],
+  "tags": ["庭院", "建築", "黃昏", "逆光", "山門"],
   "source": "meta-muse",
   "createdAt": "2026-12-24T18:30:00+08:00",
   "updatedAt": "2026-12-24T18:30:00+08:00",
@@ -482,7 +483,7 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
 | `caption` | 是 | 一句話說明，同步至 Catalog |
 | `alt` | 是 | 無障礙替代文字，同步至 Catalog |
 | `description` | 是 | 完整說明，GitHub Flavored Markdown；前端顯示前必須 sanitize |
-| `tags` | 是 | 至少一個 |
+| `tags` | 是 | 至少一個；Muse 投遞時至少 5 個並盡量細化 |
 | `id`、`revision`、`createdAt`、`updatedAt` | 系統 | 由 Backend 填入；Agent 提交時可省略 |
 | `generation` | 否 | AI 產生資訊，用於追溯 |
 
@@ -1373,6 +1374,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 倉庫以根目錄 `STATUS.md` 記錄目前進度與下一步。每個開發視窗開工時經由 `AGENTS.md` 讀取該檔（2026-12-27）。
 - 登入後先顯示圖片：同一分區 manifest 只讀一次；Catalog 依 item id 下載時不再另做 metadata 請求；首頁在圖片 Catalog 就緒後先出圖（2026-12-27）。
 - 成功登入減少 OneDrive 往返：乾淨的成功登入不重寫 credentials；同一執行個體重用 members、credentials、sessions 的 item id；寫入既有系統檔時不先確認資料夾（2026-12-27）。
+- Meta Muse 投遞文章或圖片時，標籤至少 5 個，並盡量寫出可篩選的細主題。後端仍接受至少 1 個標籤（2026-12-27）。
 - 文章清單與圖片清單可各自依標籤篩選；詳情頁點標籤會回到對應清單並顯示符合筆數。圖片以卡片計筆，同一組圖只算一筆（2026-12-27）。
 
 ### 已選定方向，但仍需技術驗證
