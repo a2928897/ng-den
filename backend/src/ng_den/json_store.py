@@ -21,20 +21,22 @@ async def load_json_record(
     default: Any,
     *,
     item_id: str | None = None,
+    etag: str | None = None,
 ) -> tuple[Any, str | None, str | None]:
     """Load JSON, preferring a stored Drive item id when one is available.
 
-    A stored id downloads content by ``/items/{id}`` with no path lookup.
-    A missing id, or Graph 404 for that id, falls back to the path.
+    A stored id downloads content by ``/items/{id}/content`` with no path
+    lookup and no extra metadata request. A missing id, or Graph 404 for
+    that id, falls back to the path.
     """
     started = time.perf_counter()
     try:
         stored_id = item_id.strip() if isinstance(item_id, str) else ""
+        stored_etag = etag.strip() if isinstance(etag, str) and etag.strip() else None
         if stored_id:
             try:
-                item = await adapter.get_item_by_id(stored_id)
                 raw = await adapter.download_bytes_by_id(stored_id)
-                return _parse_loaded_json(raw, path), item.e_tag, item.id or stored_id
+                return _parse_loaded_json(raw, path), stored_etag, stored_id
             except OneDriveError as exc:
                 if exc.status_code != 404:
                     raise

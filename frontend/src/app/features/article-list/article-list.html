@@ -2,14 +2,14 @@
   <p class="page-kicker">閱讀</p>
   <h1 class="page-title">文章</h1>
   <app-page-status
-    [loading]="catalog.loading()"
+    [loading]="catalog.articlesLoading() && !catalog.articlesLoaded()"
     [error]="catalog.error()"
-    [empty]="catalog.loaded() && catalog.articles().length === 0"
+    [empty]="catalog.articlesLoaded() && catalog.articles().length === 0"
     emptyTitle="目前沒有文章"
     emptyDetail="家庭文章歸檔後會列在這裡。"
     (retry)="catalog.load()"
   />
-  @if (!catalog.loading() && !catalog.error() && catalog.articles().length) {
+  @if (catalog.articlesLoaded() && !catalog.error() && catalog.articles().length) {
     <ul>
       @for (article of catalog.articles(); track article.id) {
         <li>

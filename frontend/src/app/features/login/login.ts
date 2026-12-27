@@ -4,6 +4,7 @@ import { FormField, form, required, submit } from '@angular/forms/signals';
 import { MatButtonModule } from '@angular/material/button';
 import { Router } from '@angular/router';
 import { Auth } from '../../core/auth';
+import { Catalog } from '../../core/catalog';
 
 @Component({
   selector: 'app-login',
@@ -13,6 +14,7 @@ import { Auth } from '../../core/auth';
 })
 export class Login {
   private readonly auth = inject(Auth);
+  private readonly catalog = inject(Catalog);
   private readonly router = inject(Router);
 
   protected readonly model = signal({ username: '', password: '' });
@@ -30,6 +32,9 @@ export class Login {
       this.submitting.set(true);
       try {
         const member = await this.auth.login(this.model().username.trim(), this.model().password);
+        if (!member.mustChangePassword) {
+          void this.catalog.load();
+        }
         await this.router.navigateByUrl(member.mustChangePassword ? '/change-password' : '/');
       } catch (error) {
         this.error.set(this.auth.errorMessage(error));

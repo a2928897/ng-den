@@ -2,18 +2,20 @@
   <p class="page-kicker">今晚的書架</p>
   <h1 class="page-title">最近內容</h1>
   <app-page-status
-    [loading]="catalog.loading()"
+    [loading]="catalog.loading() && !showHome()"
     [error]="catalog.error()"
     [empty]="catalog.isEmpty()"
     (retry)="catalog.load()"
   />
 
-  @if (!catalog.loading() && !catalog.error() && !catalog.isEmpty()) {
+  @if (showHome() && !catalog.isEmpty()) {
     <div class="section-head">
       <h2>文章</h2>
       <a routerLink="/articles">全部文章</a>
     </div>
-    @if (recentArticles().length === 0) {
+    @if (catalog.articlesLoading() && !catalog.articlesLoaded()) {
+      <app-page-status [loading]="true" />
+    } @else if (recentArticles().length === 0) {
       <div class="empty-panel">
         <h2>目前沒有文章</h2>
         <p>家庭文章歸檔後會列在這裡。</p>
@@ -38,7 +40,9 @@
       <h2>圖片</h2>
       <a routerLink="/gallery">全部圖片</a>
     </div>
-    @if (recentImages().length === 0) {
+    @if (catalog.imagesLoading() && !catalog.imagesLoaded()) {
+      <app-page-status [loading]="true" />
+    } @else if (recentImages().length === 0) {
       <div class="empty-panel">
         <h2>目前沒有圖片</h2>
         <p>家庭圖片歸檔後會列在這裡。</p>

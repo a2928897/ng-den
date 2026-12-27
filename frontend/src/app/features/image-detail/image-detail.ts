@@ -109,7 +109,7 @@ export class ImageDetail implements OnInit {
     this.loading.set(true);
     this.detailCache.clear();
     try {
-      if (!this.catalog.loaded()) {
+      if (!this.catalog.imagesLoaded()) {
         await this.catalog.load();
       }
       if (this.showCachedIfReady()) {
@@ -177,7 +177,7 @@ export class ImageDetail implements OnInit {
   }
 
   private showCachedIfReady(): boolean {
-    if (!this.catalog.loaded()) {
+    if (!this.catalog.imagesLoaded()) {
       return false;
     }
     const cached = this.library.peekImage(this.id());

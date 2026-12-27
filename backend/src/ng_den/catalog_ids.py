@@ -24,16 +24,31 @@ def empty_catalog_ids() -> dict[str, Any]:
 
 
 def stored_catalog_item_id(index: dict[str, Any], path: str) -> str | None:
-    files = index.get("files")
-    if not isinstance(files, dict):
-        return None
-    row = files.get(path)
-    if not isinstance(row, dict):
+    row = _catalog_file_row(index, path)
+    if row is None:
         return None
     value = row.get("itemId")
     if isinstance(value, str) and value.strip():
         return value.strip()
     return None
+
+
+def stored_catalog_etag(index: dict[str, Any], path: str) -> str | None:
+    row = _catalog_file_row(index, path)
+    if row is None:
+        return None
+    value = row.get("eTag")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _catalog_file_row(index: dict[str, Any], path: str) -> dict[str, Any] | None:
+    files = index.get("files")
+    if not isinstance(files, dict):
+        return None
+    row = files.get(path)
+    return row if isinstance(row, dict) else None
 
 
 async def load_catalog_ids(

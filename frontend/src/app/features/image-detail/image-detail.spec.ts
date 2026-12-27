@@ -61,6 +61,7 @@ describe('ImageDetail cached reopen', () => {
           useValue: {
             loaded: () => true,
             loading: () => false,
+            imagesLoaded: () => true,
             load: async () => undefined,
             imageGroupFor: () => undefined,
           },

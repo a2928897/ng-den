@@ -40,6 +40,7 @@
 > 34. **閱讀器下載使用已保存的 item id（2026-12-26）**：閱讀器向 OneDrive 下載 Catalog、圖片說明 `meta.json`，以及 display／thumb／original 媒體時，使用已保存的 item id 直接下載內容，不再先查路徑。Catalog 的 `manifest.json` 與各年度 Catalog 檔的 item id 存在 `/System/catalog-ids.json`，第一次讀取也使用這些 id。若沒有 id，先查一次路徑並在可安全寫入時保存該 id；若 Graph 回報該項目已不存在，改以路徑讀取（8.12）。
 > 35. **組圖開啟重用已讀 Catalog（2026-12-26）**：同一 Cloud Run 執行個體上，圖片詳情與媒體讀取重用已經讀過的 Catalog，不再每次從 OneDrive 重讀整份 Catalog。Catalog 變更後仍須在有限時間內變得可見，不可永遠使用舊目錄（8.12）。
 > 36. **進度檔（2026-12-27）**：倉庫以根目錄 `STATUS.md` 記錄目前進度與下一步。每個開發視窗開工時經由 `AGENTS.md` 讀取該檔。
+> 37. **登入後首次出圖（2026-12-27）**：登入或換發 Token 之後，閱讀器先讀圖片 Catalog 並顯示首頁圖片，不必等文章 Catalog。同一分區的 `manifest.json` 只讀一次。Backend 依已保存的 item id 下載 Catalog 內容時，使用索引裡的 eTag，不再為了讀 eTag 另做一次 Graph metadata 請求（8.12、8.13）。
 
 ## 核心定位
 
@@ -1028,7 +1029,9 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 
 同一 Backend 執行個體上，圖片詳情與媒體讀取重用已經讀過的 Catalog JSON，不再每次向 OneDrive 下載整份 Catalog。Catalog 的 HTTP 讀取仍向 OneDrive 取得目前檔案，讓閱讀器同步能看到變更；這次讀取若需要下載，仍使用已保存的 item id。執行個體上的重用只保留有限時間；過期後下一次詳情或媒體讀取會再讀 Catalog，因此之後的 Catalog 變更仍會變得可見，不會永遠停留在舊目錄。分段耗時紀錄維持原有欄位，方便之後部署比較。
 
-閱讀器下載使用已保存的 OneDrive item id。Catalog 的 `manifest.json` 與各年度 Catalog 檔的 item id 保存在 `/System/catalog-ids.json`。Backend 先讀這份索引，再依 item id 下載 Catalog，第一次讀取也使用這些 id。圖片說明 `meta.json`，以及讀者取得的 display、thumb、original 媒體，同樣依已保存的 item id 直接下載內容，不再先用路徑查找。沒有 id 時先查一次路徑；寫入 `/System/catalog-ids.json` 使用 eTag／If-Match，且不改寫 Catalog。Graph 回報該項目已不存在時，改以路徑讀取。分段耗時紀錄維持原有欄位。
+閱讀器下載使用已保存的 OneDrive item id。Catalog 的 `manifest.json` 與各年度 Catalog 檔的 item id 保存在 `/System/catalog-ids.json`。Backend 先讀這份索引，再依 item id 下載 Catalog 內容，第一次讀取也使用這些 id，並使用索引裡已保存的 eTag，不再為了讀 eTag 另做一次 Graph metadata 請求。圖片說明 `meta.json`，以及讀者取得的 display、thumb、original 媒體，同樣依已保存的 item id 直接下載內容，不再先用路徑查找。沒有 id 時先查一次路徑；寫入 `/System/catalog-ids.json` 使用 eTag／If-Match，且不改寫 Catalog。Graph 回報該項目已不存在時，改以路徑讀取。分段耗時紀錄維持原有欄位。
+
+登入或換發 Token 成功後，閱讀器立即開始讀 Catalog。同一分區的 `manifest.json` 只讀一次，再讀該分區需要的年度檔。首頁在圖片 Catalog 就緒後先顯示最近圖片，不必等文章 Catalog。圖片清單同樣在圖片 Catalog 就緒後顯示。
 
 再次打開同一張圖或同一組圖時，若該圖片詳情已在目前工作階段的記憶體快取中，閱讀器立即顯示檢視畫面，不再顯示載入狀態。第一次打開且尚無快取時，仍可顯示載入。顯示圖檔可沿用已取得的物件網址。權限仍由 Backend 判斷。組圖合併只使用目前登入成員本來就能看到的 Catalog 項目；成員不可因為某張圖與自己可見的圖同屬一組，就取得另一位成員的私人圖片。每一張圖與每一個媒體請求仍依 `visibility` 與 `ownerMemberId` 檢查。
 
@@ -1362,6 +1365,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 同一 Backend 執行個體上，打開圖片或組圖時重用已經讀過的 Catalog，不再每次重讀整份 Catalog；Catalog 變更後仍須在有限時間內變得可見（2026-12-26）
 - AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
 - 倉庫以根目錄 `STATUS.md` 記錄目前進度與下一步。每個開發視窗開工時經由 `AGENTS.md` 讀取該檔（2026-12-27）。
+- 登入後先顯示圖片：同一分區 manifest 只讀一次；Catalog 依 item id 下載時不再另做 metadata 請求；首頁在圖片 Catalog 就緒後先出圖（2026-12-27）。
 
 ### 已選定方向，但仍需技術驗證
 - Angular PWA 在 GitHub Pages 上的部署與深層連結
