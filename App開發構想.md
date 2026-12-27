@@ -39,6 +39,7 @@
 > 33. **組圖開啟時限（2026-12-26）**：打開一組圖片應在 3 秒內完成。Backend 對登入、Catalog、圖片詳情與媒體讀取記錄分段耗時，用來找出這段時間花在哪裡（8.4、8.12）。
 > 34. **閱讀器下載使用已保存的 item id（2026-12-26）**：閱讀器向 OneDrive 下載 Catalog、圖片說明 `meta.json`，以及 display／thumb／original 媒體時，使用已保存的 item id 直接下載內容，不再先查路徑。Catalog 的 `manifest.json` 與各年度 Catalog 檔的 item id 存在 `/System/catalog-ids.json`，第一次讀取也使用這些 id。若沒有 id，先查一次路徑並在可安全寫入時保存該 id；若 Graph 回報該項目已不存在，改以路徑讀取（8.12）。
 > 35. **組圖開啟重用已讀 Catalog（2026-12-26）**：同一 Cloud Run 執行個體上，圖片詳情與媒體讀取重用已經讀過的 Catalog，不再每次從 OneDrive 重讀整份 Catalog。Catalog 變更後仍須在有限時間內變得可見，不可永遠使用舊目錄（8.12）。
+> 36. **進度檔（2026-12-27）**：倉庫以根目錄 `STATUS.md` 記錄目前進度與下一步。每個開發視窗開工時經由 `AGENTS.md` 讀取該檔。
 
 ## 核心定位
 
@@ -1360,6 +1361,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 打開一組圖片應在 3 秒內完成。Backend 記錄登入、Catalog、圖片詳情與媒體請求的分段耗時，用來找出這段時間花在哪裡（2026-12-26）
 - 同一 Backend 執行個體上，打開圖片或組圖時重用已經讀過的 Catalog，不再每次重讀整份 Catalog；Catalog 變更後仍須在有限時間內變得可見（2026-12-26）
 - AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
+- 倉庫以根目錄 `STATUS.md` 記錄目前進度與下一步。每個開發視窗開工時經由 `AGENTS.md` 讀取該檔（2026-12-27）。
 
 ### 已選定方向，但仍需技術驗證
 - Angular PWA 在 GitHub Pages 上的部署與深層連結
