@@ -18,6 +18,15 @@ import { authInterceptor } from './core/auth-interceptor';
 import { Catalog } from './core/catalog';
 import { provideServiceWorker } from '@angular/service-worker';
 
+export async function restoreSessionAndPrefetchCatalog(): Promise<void> {
+  const auth = inject(Auth);
+  const catalog = inject(Catalog);
+  await auth.restore();
+  if (auth.isAuthenticated() && !auth.mustChangePassword()) {
+    void catalog.load();
+  }
+}
+
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
@@ -28,13 +37,7 @@ export const appConfig: ApplicationConfig = {
       withViewTransitions(),
       withInMemoryScrolling({ scrollPositionRestoration: 'enabled' }),
     ),
-    provideAppInitializer(async () => {
-      const auth = inject(Auth);
-      await auth.restore();
-      if (auth.isAuthenticated() && !auth.mustChangePassword()) {
-        void inject(Catalog).load();
-      }
-    }),
+    provideAppInitializer(() => restoreSessionAndPrefetchCatalog()),
     provideServiceWorker('ngsw-worker.js', {
       enabled: !isDevMode(),
       registrationStrategy: 'registerWhenStable:30000',
