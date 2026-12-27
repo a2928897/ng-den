@@ -12,7 +12,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 
 from ng_den.ids import new_id
-from ng_den.json_store import load_json, save_json
+from ng_den.json_store import load_json_record, save_json
 from ng_den.onedrive import ConflictError, OneDriveAdapter
 
 PASSWORD_HASHER = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
@@ -115,15 +115,33 @@ class RefreshSessionStore:
     def __init__(self, adapter: OneDriveAdapter, root: str) -> None:
         self.adapter = adapter
         self.path = f"{root.rstrip('/')}{SESSIONS_PATH_SUFFIX}"
+        self._item_id: str | None = None
+        self._etag: str | None = None
 
     def _empty(self) -> dict[str, Any]:
         return {"schemaVersion": 1, "revision": 0, "sessions": {}}
+
+    async def _load(self) -> tuple[Any, str | None]:
+        data, etag, item_id = await load_json_record(
+            self.adapter,
+            self.path,
+            self._empty(),
+            item_id=self._item_id,
+            etag=self._etag,
+        )
+        if item_id:
+            self._item_id = item_id
+        if etag is None and item_id:
+            item = await self.adapter.get_item_by_id(item_id)
+            etag = item.e_tag
+        self._etag = etag
+        return data, etag
 
     async def record(self, jti: str, user_id: str, expires_at: datetime) -> None:
         await self._mutate(lambda data: self._record(data, jti, user_id, expires_at))
 
     async def is_active(self, jti: str, user_id: str) -> bool:
-        data, _ = await load_json(self.adapter, self.path, self._empty())
+        data, _ = await self._load()
         if not isinstance(data, dict):
             return False
         session = (data.get("sessions") or {}).get(hash_jti(jti))
@@ -206,13 +224,19 @@ class RefreshSessionStore:
     async def _mutate(self, mutator) -> None:
         last: ConflictError | None = None
         for _ in range(6):
-            data, etag = await load_json(self.adapter, self.path, self._empty())
+            data, etag = await self._load()
             payload, _ = mutator(data)
             try:
-                await save_json(self.adapter, self.path, payload, if_match=etag)
+                saved = await save_json(
+                    self.adapter, self.path, payload, if_match=etag, ensure_parent=False
+                )
+                if saved.id:
+                    self._item_id = saved.id
+                self._etag = saved.e_tag or etag
                 return
             except ConflictError as exc:
                 last = exc
+                self._etag = None
         raise last or ConflictError(412, "eTag conflict while writing refresh sessions")
 
 

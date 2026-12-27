@@ -41,6 +41,8 @@
 > 35. **組圖開啟重用已讀 Catalog（2026-12-26）**：同一 Cloud Run 執行個體上，圖片詳情與媒體讀取重用已經讀過的 Catalog，不再每次從 OneDrive 重讀整份 Catalog。Catalog 變更後仍須在有限時間內變得可見，不可永遠使用舊目錄（8.12）。
 > 36. **進度檔（2026-12-27）**：倉庫以根目錄 `STATUS.md` 記錄目前進度與下一步。每個開發視窗開工時經由 `AGENTS.md` 讀取該檔。
 > 37. **登入後首次出圖（2026-12-27）**：登入或換發 Token 之後，閱讀器先讀圖片 Catalog 並顯示首頁圖片，不必等文章 Catalog。同一分區的 `manifest.json` 只讀一次。Backend 依已保存的 item id 下載 Catalog 內容時，使用索引裡的 eTag，不再為了讀 eTag 另做一次 Graph metadata 請求（8.12、8.13）。
+> 38. **登入減少 OneDrive 往返（2026-12-27）**：成功登入時，若失敗次數已是 0 且沒有鎖定，不再重寫 `credentials.json`。同一執行個體記住 `members.json`、`credentials.json`、`refresh-sessions.json` 的 item id，之後改以下載內容，不再每次先查路徑。寫入既有系統檔時不再先確認資料夾（9.2）。
+> 39. **登入頁標語改寫（2026-12-27）**：登入頁標語改為「ng-den 您的數位內容小窩」，並刪除「登入 ng-den」。仍不可寫「家庭閱讀」（8.11）。
 
 ## 核心定位
 
@@ -1007,7 +1009,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 - 手機是主要畫面；平板直向與桌面也必須正確顯示（見 8.10）
 - 主題切換列為後續需求，見 8.6。目前版本不提供切換介面
 - **所有文字字體必須是思源黑體**（Source Han Sans／Noto Sans CJK）。標題、內文、按鈕、表單與 Markdown 都用同一套字；不可使用 Noto Serif TC、Roboto 或其他文字字體。圖示仍可用 Material Symbols
-- 登入頁標語必須是「你的數位內容小窩」，不可寫「家庭閱讀」
+- 登入頁標語必須是「ng-den 您的數位內容小窩」，不可寫「家庭閱讀」，也不再顯示「登入 ng-den」
 - 登入表單上方顯示使用者提供的 ng-den 房子標誌原圖，不可重繪。手機、平板與桌面都必須正確顯示
 - 登入頁、已登入黑色啟動畫面，以及其他應用內顯示這張房子標誌的地方，都以 CSS 把白色正方形裁成一致圓角。不可讓尖角白底方塊直接出現在畫面上。主畫面／PWA／Apple Touch／favicon 圖示不必因此重做
 - 若使用者已登入，App 開啟時第一個畫面是全黑背景，房子標誌置中；之後再進入 App
@@ -1032,6 +1034,8 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 閱讀器下載使用已保存的 OneDrive item id。Catalog 的 `manifest.json` 與各年度 Catalog 檔的 item id 保存在 `/System/catalog-ids.json`。Backend 先讀這份索引，再依 item id 下載 Catalog 內容，第一次讀取也使用這些 id，並使用索引裡已保存的 eTag，不再為了讀 eTag 另做一次 Graph metadata 請求。圖片說明 `meta.json`，以及讀者取得的 display、thumb、original 媒體，同樣依已保存的 item id 直接下載內容，不再先用路徑查找。沒有 id 時先查一次路徑；寫入 `/System/catalog-ids.json` 使用 eTag／If-Match，且不改寫 Catalog。Graph 回報該項目已不存在時，改以路徑讀取。分段耗時紀錄維持原有欄位。
 
 登入或換發 Token 成功後，閱讀器立即開始讀 Catalog。同一分區的 `manifest.json` 只讀一次，再讀該分區需要的年度檔。首頁在圖片 Catalog 就緒後先顯示最近圖片，不必等文章 Catalog。圖片清單同樣在圖片 Catalog 就緒後顯示。
+
+成功登入時，若該成員失敗次數已是 0 且沒有鎖定，Backend 不再重寫 `credentials.json`。同一執行個體記住 members、credentials 與 refresh sessions 的 item id，之後下載這些檔時不再每次先查路徑。寫入既有的 credentials 或 sessions 時，不再先確認資料夾是否存在。
 
 再次打開同一張圖或同一組圖時，若該圖片詳情已在目前工作階段的記憶體快取中，閱讀器立即顯示檢視畫面，不再顯示載入狀態。第一次打開且尚無快取時，仍可顯示載入。顯示圖檔可沿用已取得的物件網址。權限仍由 Backend 判斷。組圖合併只使用目前登入成員本來就能看到的 Catalog 項目；成員不可因為某張圖與自己可見的圖同屬一組，就取得另一位成員的私人圖片。每一張圖與每一個媒體請求仍依 `visibility` 與 `ownerMemberId` 檢查。
 
@@ -1351,6 +1355,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 主題切換（明暗、主題色、字級）列為後續需求。目前版本預設深色，不提供切換介面（2026-12-26）
 - 閱讀器所有文字字體只用思源黑體（Source Han Sans／Noto Sans CJK），不用 Noto Serif TC、Roboto 或其他文字字體（2026-12-26）
 - 登入頁標語是「你的數位內容小窩」，不寫「家庭閱讀」（2026-12-26）
+- 登入頁標語改為「ng-den 您的數位內容小窩」，並刪除「登入 ng-den」（2026-12-27）
 - 登入表單上方顯示使用者提供的 ng-den 房子標誌原圖，不可重繪（2026-12-26）
 - 若使用者已登入，App 開啟時第一個畫面是全黑背景，房子標誌置中，之後再進入 App（2026-12-26）
 - 手機主畫面、PWA 與 Apple Touch 圖示使用同一張房子標誌，含 180、192、512；圓角房子在主畫面上必須可辨識（2026-12-26）
@@ -1366,6 +1371,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - AI 開工說明寫在根目錄 `AGENTS.md`，開始工作時應先讀該檔。
 - 倉庫以根目錄 `STATUS.md` 記錄目前進度與下一步。每個開發視窗開工時經由 `AGENTS.md` 讀取該檔（2026-12-27）。
 - 登入後先顯示圖片：同一分區 manifest 只讀一次；Catalog 依 item id 下載時不再另做 metadata 請求；首頁在圖片 Catalog 就緒後先出圖（2026-12-27）。
+- 成功登入減少 OneDrive 往返：乾淨的成功登入不重寫 credentials；同一執行個體重用 members、credentials、sessions 的 item id；寫入既有系統檔時不先確認資料夾（2026-12-27）。
 
 ### 已選定方向，但仍需技術驗證
 - Angular PWA 在 GitHub Pages 上的部署與深層連結
