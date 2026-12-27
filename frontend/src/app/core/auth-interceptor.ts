@@ -3,6 +3,10 @@ import { inject } from '@angular/core';
 import { catchError, from, switchMap, throwError } from 'rxjs';
 import { Auth } from './auth';
 
+function isApiUrl(url: string): boolean {
+  return url.includes('/api/');
+}
+
 function isPublicAuthUrl(url: string): boolean {
   return url.includes('/api/v1/auth/login') || url.includes('/api/v1/auth/refresh');
 }
@@ -11,7 +15,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(Auth);
   const token = auth.accessToken();
   const authed =
-    token && !isPublicAuthUrl(req.url)
+    token && isApiUrl(req.url) && !isPublicAuthUrl(req.url)
       ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } })
       : req;
 
@@ -20,6 +24,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       if (
         !(error instanceof HttpErrorResponse) ||
         error.status !== 401 ||
+        !isApiUrl(req.url) ||
         isPublicAuthUrl(req.url) ||
         !auth.refreshToken()
       ) {

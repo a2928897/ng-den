@@ -3,10 +3,11 @@
   "version": "0.0.0",
   "scripts": {
     "ng": "ng",
-    "start": "ng serve",
-    "build": "ng build",
-    "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "postinstall": "node scripts/write-app-version.mjs",
+    "start": "node scripts/write-app-version.mjs && ng serve",
+    "build": "node scripts/write-app-version.mjs && ng build",
+    "watch": "node scripts/write-app-version.mjs && ng build --watch --configuration development",
+    "test": "node scripts/write-app-version.mjs && ng test"
   },
   "private": true,
   "packageManager": "npm@10.9.9",
