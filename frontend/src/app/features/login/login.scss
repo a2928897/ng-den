@@ -14,6 +14,13 @@
   text-align: center;
 }
 
+.auth-brand h1 {
+  margin: 0;
+  color: var(--mat-sys-primary);
+  font: var(--mat-sys-label-large);
+  letter-spacing: 0.12em;
+}
+
 @media (min-width: 600px) {
   .auth-logo {
     width: min(28vw, 12rem);

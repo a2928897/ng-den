@@ -64,9 +64,17 @@ async def save_json(
     path: str,
     payload: Any,
     if_match: str | None = None,
+    *,
+    ensure_parent: bool = True,
 ) -> DriveItem:
     parent = path.rsplit("/", 1)[0]
-    if parent:
+    if parent and ensure_parent:
         await adapter.ensure_folder_path(parent)
     body = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-    return await adapter.upload_text(path, body, if_match=if_match)
+    try:
+        return await adapter.upload_text(path, body, if_match=if_match)
+    except OneDriveError as exc:
+        if ensure_parent or not parent or exc.status_code != 404:
+            raise
+        await adapter.ensure_folder_path(parent)
+        return await adapter.upload_text(path, body, if_match=if_match)

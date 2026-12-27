@@ -30,4 +30,11 @@ describe('Login', () => {
     expect(image && form && image.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(image && getComputedStyle(image).borderRadius).toBe('22%');
   });
+
+  it('shows the product slogan and omits the old login heading', () => {
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('ng-den 您的數位內容小窩');
+    expect(text).not.toContain('登入 ng-den');
+    expect(text).not.toContain('你的數位內容小窩');
+  });
 });

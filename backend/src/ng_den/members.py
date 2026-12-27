@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -16,7 +17,7 @@ from ng_den.family_auth import (
     verify_password,
 )
 from ng_den.ids import new_id
-from ng_den.json_store import load_json, save_json
+from ng_den.json_store import load_json, load_json_record, save_json
 from ng_den.onedrive import ConflictError, OneDriveAdapter
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
@@ -62,6 +63,8 @@ class MemberStore:
         self._credentials: dict[str, Any] | None = None
         self._members_etag: str | None = None
         self._credentials_etag: str | None = None
+        self._members_item_id: str | None = None
+        self._credentials_item_id: str | None = None
         self._loaded_at = 0.0
 
     def invalidate(self) -> None:
@@ -275,6 +278,11 @@ class MemberStore:
         await self._update_credential(user_id, mutate)
 
     async def record_login_success(self, user_id: str) -> None:
+        credential = await self.credential_for(user_id)
+        if credential is None:
+            return
+        if int(credential.get("failedLoginCount") or 0) == 0 and not credential.get("lockedUntil"):
+            return
         await self._update_credential(
             user_id,
             lambda row: {**row, "failedLoginCount": 0, "lockedUntil": None},
@@ -310,14 +318,32 @@ class MemberStore:
             and (self.cache_ttl <= 0 or time.monotonic() - self._loaded_at <= self.cache_ttl)
         ):
             return
-        members, members_etag = await load_json(self.adapter, self.members_path, _empty_members())
-        credentials, credentials_etag = await load_json(
-            self.adapter, self.credentials_path, _empty_credentials()
+        (members, members_etag, members_id), (credentials, credentials_etag, credentials_id) = (
+            await asyncio.gather(
+                load_json_record(
+                    self.adapter,
+                    self.members_path,
+                    _empty_members(),
+                    item_id=self._members_item_id,
+                    etag=self._members_etag,
+                ),
+                load_json_record(
+                    self.adapter,
+                    self.credentials_path,
+                    _empty_credentials(),
+                    item_id=self._credentials_item_id,
+                    etag=self._credentials_etag,
+                ),
+            )
         )
         self._members = _normalize_members(members)
         self._credentials = _normalize_credentials(credentials)
         self._members_etag = members_etag
         self._credentials_etag = credentials_etag
+        if members_id:
+            self._members_item_id = members_id
+        if credentials_id:
+            self._credentials_item_id = credentials_id
         self._loaded_at = time.monotonic()
 
     async def _load_members_fresh(self) -> dict[str, Any]:
@@ -346,7 +372,18 @@ class MemberStore:
     async def _update_credential(self, user_id: str, mutator) -> None:
         last: ConflictError | None = None
         for _ in range(6):
-            doc, etag = await load_json(self.adapter, self.credentials_path, _empty_credentials())
+            doc, etag, item_id = await load_json_record(
+                self.adapter,
+                self.credentials_path,
+                _empty_credentials(),
+                item_id=self._credentials_item_id,
+                etag=self._credentials_etag,
+            )
+            if item_id:
+                self._credentials_item_id = item_id
+            if etag is None and item_id:
+                item = await self.adapter.get_item_by_id(item_id)
+                etag = item.e_tag
             doc = _normalize_credentials(doc)
             current = doc["credentials"].get(user_id)
             if not isinstance(current, dict):
@@ -354,11 +391,25 @@ class MemberStore:
             doc["credentials"][user_id] = mutator(dict(current))
             doc["revision"] = int(doc.get("revision") or 0) + 1
             try:
-                await save_json(self.adapter, self.credentials_path, doc, if_match=etag)
-                self.invalidate()
+                saved = await save_json(
+                    self.adapter,
+                    self.credentials_path,
+                    doc,
+                    if_match=etag,
+                    ensure_parent=False,
+                )
+                self._credentials = doc
+                self._credentials_etag = saved.e_tag or etag
+                if saved.id:
+                    self._credentials_item_id = saved.id
+                if self._members is not None:
+                    self._loaded_at = time.monotonic()
+                else:
+                    self.invalidate()
                 return
             except ConflictError as exc:
                 last = exc
+                self._credentials_etag = None
         raise last or ConflictError(412, "eTag conflict while writing credentials")
 
     async def _write_with_retry(self, path: str, payload: dict[str, Any], default: dict[str, Any]) -> None:
@@ -366,7 +417,7 @@ class MemberStore:
         for _ in range(6):
             _, etag = await load_json(self.adapter, path, default)
             try:
-                await save_json(self.adapter, path, payload, if_match=etag)
+                await save_json(self.adapter, path, payload, if_match=etag, ensure_parent=False)
                 return
             except ConflictError as exc:
                 last = exc
