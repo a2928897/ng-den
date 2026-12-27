@@ -2,6 +2,14 @@
 
 開始工作時先讀本檔，不必等使用者提醒。
 
+## 開源與機密
+
+- 本專案是開源產品，授權為 MIT。授權全文見根目錄 `LICENSE`。
+- 任何機密都不可寫入版本控制。倉庫、規則、範例檔、提交說明、公開文件與提示詞範本都只能放佔位符或變數名稱。
+- 機密包含密碼、投遞 Bearer Key、JWT、`OWNER_API_KEY`、Microsoft Client Secret、OneDrive Refresh Token，以及 `backend/.env` 與 `backend/.onedrive-token.json` 裡的實值。
+- 實際閘道網址、Cloud 專案、服務名、家人代號與成員識別碼也只留在本機或私下交給對應 Agent，不提交。
+- 遵循 `.cursor/rules/local-secrets.mdc`。
+
 ## 開工
 
 - 開工先讀根目錄 `STATUS.md`，再讀 `App開發構想.md`。`STATUS.md` 寫目前進度與下一步。產品需求仍寫在 `App開發構想.md`。
@@ -23,7 +31,6 @@
 - 雲端 Agent 讀不到這些本機檔。需要實值的工作在本機做。
 - Cloud Run 從 Google Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token，不讀上述本機檔。
 - `backend/.env.example` 只列出變數名稱。
-- 遵循 `.cursor/rules/local-secrets.mdc`。
 
 ## 後端與部署
 
