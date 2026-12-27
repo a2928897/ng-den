@@ -409,6 +409,8 @@ def _safe_catalog_filename(filename: str) -> bool:
         return False
     if filename == "manifest.json":
         return False
+    if filename == "tag-stats.json":
+        return True
     return filename.startswith(("articles-", "images-")) and filename.endswith(".json")
 
 

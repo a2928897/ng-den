@@ -190,7 +190,23 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
 }
 ```
 
-**權限分流**：`/Catalog/family/` 為全家共用分區（`manifest.json`、`articles-{yyyy}.json`、`images-{yyyy}.json`）；`/Catalog/private/{memberId}/` 為每位成員專屬分區，結構相同。每位成員只讀取通用 manifest 與自己的私人 manifest，私人內容不會出現在他人的清單中。
+**權限分流**：`/Catalog/family/` 為全家共用分區（`manifest.json`、`articles-{yyyy}.json`、`images-{yyyy}.json`、`tag-stats.json`）；`/Catalog/private/{memberId}/` 為每位成員專屬分區，結構相同。每位成員只讀取通用 manifest 與自己的私人 manifest，私人內容不會出現在他人的清單中。
+
+### 3.1.1 `tag-stats.json`
+
+```json
+{
+  "schemaVersion": 1,
+  "revision": 3,
+  "updatedAt": "2026-12-27T07:00:00+00:00",
+  "tags": {
+    "技術文章": { "articles": 15, "images": 0, "total": 15 },
+    "庭院": { "articles": 0, "images": 4, "total": 4 }
+  }
+}
+```
+
+每個 Catalog 項目的每個標籤計 1 次。組圖若已合併成一筆 Catalog，只計一次。閱讀器把通用分區與自己的私人分區加總後，用 `total` 把較熱門的標籤排在前面。歸檔寫入 Catalog 後會重算該分區的 `tag-stats.json`。既有內容可用 `python -m ng_den.cli tags-recount` 重算。
 
 ### 3.2 文章項目（`articles-2026.json` 中的一筆）
 

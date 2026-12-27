@@ -1,12 +1,13 @@
 <section>
   <p class="page-kicker">影像</p>
-  <h1 class="page-title">圖片</h1>
   <app-tag-filter
     [tags]="availableTags()"
     [selected]="selectedTag()"
     [resultCount]="selectedTag() ? visibleCards().length : null"
     listPath="/gallery"
-  />
+  >
+    <h1 class="page-title">圖片</h1>
+  </app-tag-filter>
   <app-page-status
     [loading]="catalog.imagesLoading() && !catalog.imagesLoaded()"
     [error]="catalog.error()"

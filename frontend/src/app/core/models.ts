@@ -82,6 +82,23 @@ export interface CatalogFile {
   items: CatalogItem[];
 }
 
+export interface TagCount {
+  articles: number;
+  images: number;
+  total: number;
+}
+
+export interface TagStatsFile {
+  schemaVersion?: number;
+  revision?: number;
+  tags?: Record<string, TagCount>;
+}
+
+export interface TagOption {
+  name: string;
+  count: number;
+}
+
 export interface ArticleDetail {
   catalog: CatalogItem;
   meta: Record<string, unknown>;

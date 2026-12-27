@@ -26,6 +26,7 @@ from pydantic import ConfigDict, ValidationError
 
 from ng_den.catalog_ids import record_catalog_file_ids
 from ng_den.ids import new_id
+from ng_den.tag_stats import rebuild_partition_tag_stats
 from ng_den.ingest_validation import (
     ArticleMeta,
     GroupInfo,
@@ -614,6 +615,7 @@ class ArchiveJob:
         catalog_item = await self._put_json(path, payload, if_match=etag)
         await record_catalog_file_ids(self.adapter, self.root, {path: catalog_item})
         await self._update_manifest(catalog_root, kind, year, filename, revision)
+        await rebuild_partition_tag_stats(self.adapter, self.root, catalog_root)
 
     async def _update_manifest(
         self, catalog_root: str, kind: str, year: int, filename: str, partition_revision: int

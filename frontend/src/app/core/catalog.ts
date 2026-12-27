@@ -3,7 +3,16 @@ import { Service, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { apiUrl, readApiError } from './api';
 import { findImageGroup, groupCatalogImages } from './image-groups';
-import { CatalogFile, CatalogItem, CatalogManifest, CatalogPartition, GalleryCard } from './models';
+import {
+  CatalogFile,
+  CatalogItem,
+  CatalogManifest,
+  CatalogPartition,
+  GalleryCard,
+  TagCount,
+  TagStatsFile,
+} from './models';
+import { mergeTagStats } from './tags';
 
 @Service()
 export class Catalog {
@@ -17,6 +26,7 @@ export class Catalog {
   private readonly loadedState = signal(false);
   private readonly imagesLoadedState = signal(false);
   private readonly articlesLoadedState = signal(false);
+  private readonly tagStatsState = signal<Record<string, TagCount>>({});
   private loadInFlight: Promise<void> | null = null;
 
   readonly articles = this.articlesState.asReadonly();
@@ -29,6 +39,7 @@ export class Catalog {
   readonly loaded = this.loadedState.asReadonly();
   readonly imagesLoaded = this.imagesLoadedState.asReadonly();
   readonly articlesLoaded = this.articlesLoadedState.asReadonly();
+  readonly tagStats = this.tagStatsState.asReadonly();
   readonly isEmpty = computed(
     () => this.loadedState() && this.articlesState().length === 0 && this.imagesState().length === 0,
   );
@@ -75,7 +86,10 @@ export class Catalog {
         this.articlesLoadedState.set(true);
         this.articlesLoadingState.set(false);
       });
-      await Promise.all([imagesTask, articlesTask]);
+      const statsTask = this.loadTagStats().then((stats) => {
+        this.tagStatsState.set(stats);
+      });
+      await Promise.all([imagesTask, articlesTask, statsTask]);
       this.loadedState.set(true);
     } catch (error) {
       this.errorState.set(readApiError(error, '無法載入目錄'));
@@ -96,6 +110,28 @@ export class Catalog {
       this.loadFiles('private', kind, privateManifest),
     ]);
     return [...familyItems, ...privateItems];
+  }
+
+  private async loadTagStats(): Promise<Record<string, TagCount>> {
+    const [family, privateStats] = await Promise.all([
+      this.loadTagStatsFile('family'),
+      this.loadTagStatsFile('private'),
+    ]);
+    return mergeTagStats(family, privateStats);
+  }
+
+  private async loadTagStatsFile(partition: CatalogPartition): Promise<Record<string, TagCount>> {
+    try {
+      const payload = await firstValueFrom(
+        this.http.get<TagStatsFile>(apiUrl(`/api/v1/catalog/${partition}/tag-stats.json`)),
+      );
+      return payload.tags ?? {};
+    } catch (error) {
+      if (isNotFound(error) || isBadRequest(error)) {
+        return {};
+      }
+      throw error;
+    }
   }
 
   private loadManifest(partition: CatalogPartition): Promise<CatalogManifest> {
@@ -138,4 +174,8 @@ function sortByCreatedAt(items: CatalogItem[]): CatalogItem[] {
 
 function isNotFound(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'status' in error && error.status === 404;
+}
+
+function isBadRequest(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'status' in error && error.status === 400;
 }

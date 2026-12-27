@@ -58,6 +58,12 @@ describe('Catalog', () => {
     const familyArticles = http.expectOne((request) =>
       request.url.endsWith('/api/v1/catalog/family/articles-2026.json'),
     );
+    http
+      .expectOne((request) => request.url.endsWith('/api/v1/catalog/family/tag-stats.json'))
+      .flush({ tags: {} });
+    http
+      .expectOne((request) => request.url.endsWith('/api/v1/catalog/private/tag-stats.json'))
+      .flush({ tags: {} });
     familyImages.flush({
       items: [
         {
