@@ -1,6 +1,12 @@
 <section>
   <p class="page-kicker">閱讀</p>
   <h1 class="page-title">文章</h1>
+  <app-tag-filter
+    [tags]="availableTags()"
+    [selected]="selectedTag()"
+    [resultCount]="selectedTag() ? visibleArticles().length : null"
+    listPath="/articles"
+  />
   <app-page-status
     [loading]="catalog.articlesLoading() && !catalog.articlesLoaded()"
     [error]="catalog.error()"
@@ -9,9 +15,12 @@
     emptyDetail="家庭文章歸檔後會列在這裡。"
     (retry)="catalog.load()"
   />
-  @if (catalog.articlesLoaded() && !catalog.error() && catalog.articles().length) {
+  @if (catalog.articlesLoaded() && !catalog.error() && catalog.articles().length && !visibleArticles().length) {
+    <p class="empty-filter">沒有符合這個標籤的文章。</p>
+  }
+  @if (catalog.articlesLoaded() && !catalog.error() && visibleArticles().length) {
     <ul>
-      @for (article of catalog.articles(); track article.id) {
+      @for (article of visibleArticles(); track article.id) {
         <li>
           <a class="card-link" [routerLink]="['/articles', article.id]">
             <strong>{{ article.title }}</strong>

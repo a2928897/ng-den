@@ -76,8 +76,10 @@ a {
   padding: 0;
 }
 
-.tags li {
-  padding: 8px 12px;
+.tags a {
+  min-height: 48px;
+  padding: 0 12px;
   border-radius: 999px;
   background: var(--mat-sys-surface-container);
+  text-decoration: none;
 }

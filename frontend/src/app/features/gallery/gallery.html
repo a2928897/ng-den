@@ -1,6 +1,12 @@
 <section>
   <p class="page-kicker">影像</p>
   <h1 class="page-title">圖片</h1>
+  <app-tag-filter
+    [tags]="availableTags()"
+    [selected]="selectedTag()"
+    [resultCount]="selectedTag() ? visibleCards().length : null"
+    listPath="/gallery"
+  />
   <app-page-status
     [loading]="catalog.imagesLoading() && !catalog.imagesLoaded()"
     [error]="catalog.error()"
@@ -9,9 +15,12 @@
     emptyDetail="家庭圖片歸檔後會列在這裡。"
     (retry)="catalog.load()"
   />
-  @if (catalog.imagesLoaded() && !catalog.error() && catalog.imageCards().length) {
+  @if (catalog.imagesLoaded() && !catalog.error() && catalog.imageCards().length && !visibleCards().length) {
+    <p class="empty-filter">沒有符合這個標籤的圖片。</p>
+  }
+  @if (catalog.imagesLoaded() && !catalog.error() && visibleCards().length) {
     <ul>
-      @for (card of catalog.imageCards(); track card.cover.id) {
+      @for (card of visibleCards(); track card.cover.id) {
         <li>
           <a [routerLink]="['/gallery', card.cover.id]">
             <app-protected-image

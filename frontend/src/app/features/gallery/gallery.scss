@@ -30,6 +30,11 @@ span {
   font: var(--mat-sys-body-small);
 }
 
+.empty-filter {
+  margin: 0;
+  color: var(--mat-sys-on-surface-variant);
+}
+
 @media (min-width: 600px) {
   ul {
     grid-template-columns: repeat(3, minmax(0, 1fr));

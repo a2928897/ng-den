@@ -6,6 +6,15 @@
     @if (current.catalog.summary) {
       <p class="summary">{{ current.catalog.summary }}</p>
     }
+    @if (current.catalog.tags.length) {
+      <ul class="tags">
+        @for (tag of current.catalog.tags; track tag) {
+          <li>
+            <a [routerLink]="['/articles']" [queryParams]="{ tag }">{{ tag }}</a>
+          </li>
+        }
+      </ul>
+    }
     <app-markdown-view [markdown]="current.markdown" />
     <app-interaction-panel targetType="article" [targetId]="current.catalog.id" />
   }
