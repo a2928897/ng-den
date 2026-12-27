@@ -109,7 +109,7 @@ uv run python -m ng_den.cli agents revoke agt_01...
 ```
 
 ### 成功回應
-成功會回傳 `201 Created`，內含寫入的 `path`、`metaPath`、`sha256` 與 `submittedBy`（確認歸屬哪位家人）。
+成功會回傳 `201 Created`，表示內容已寫入 Inbox，內含 `path`、`metaPath`、`sha256` 與 `submittedBy`（確認歸屬哪位家人）。歸檔在背景繼續，不必等文章出現在閱讀器才算投遞成功。
 若收到 `400` / `413` / `415` / `409` / `429`，請依 `detail` 修正後再送，切勿在回覆中印出 Bearer Key。
 ```
 

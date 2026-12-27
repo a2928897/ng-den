@@ -32,7 +32,7 @@ from ng_den.agents import AgentRegistrySource, CachedAgentRegistry, OneDriveAgen
 from ng_den.config import Settings
 from ng_den.family_api import IpRateLimiter, WriteRateLimiter, build_family_router
 from ng_den.family_auth import RefreshSessionStore
-from ng_den.inbox_sync import InboxSync, watch_inbox
+from ng_den.inbox_sync import ArchiveAfterIngest, InboxSync, watch_inbox
 from ng_den.ingest_gateway import SlidingWindowRateLimiter, build_ingest_router
 from ng_den.interactions import InteractionService
 from ng_den.library import LibraryService
@@ -222,12 +222,14 @@ def create_app(
     )
     refresh_sessions = RefreshSessionStore(adapter, settings.normalized_root)
 
-    async def archive_after_ingest() -> None:
+    archive_after_ingest = ArchiveAfterIngest(inbox_sync)
+
+    def kick_archive_after_ingest() -> None:
         if not settings.archive_after_ingest:
             return
         if not settings.is_configured or not store.has_token:
             return
-        await inbox_sync.run(trigger="ingest", min_age_seconds=0)
+        archive_after_ingest.kick()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -251,6 +253,7 @@ def create_app(
             yield
         finally:
             stop.set()
+            await archive_after_ingest.aclose()
             if watch_task is not None:
                 watch_task.cancel()
                 try:
@@ -309,7 +312,7 @@ def create_app(
             cached_registry,
             settings,
             rate_limiter=rate_limiter,
-            on_accepted=archive_after_ingest,
+            on_accepted=kick_archive_after_ingest,
         )
     )
 
