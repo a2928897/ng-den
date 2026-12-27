@@ -1,4 +1,7 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideRouter } from '@angular/router';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { currentAppVersion } from '../../core/app-version';
 import { Account } from './account';
 
 describe('Account', () => {
@@ -8,6 +11,7 @@ describe('Account', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [Account],
+      providers: [provideHttpClient(), provideRouter([])],
     }).compileComponents();
 
     fixture = TestBed.createComponent(Account);
@@ -17,5 +21,17 @@ describe('Account', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('shows the frontend version and update time', () => {
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain(currentAppVersion());
+    expect(text).toContain('前端更新');
+  });
+
+  it('keeps logout fixed at the lower right', () => {
+    const button = (fixture.nativeElement as HTMLElement).querySelector('button.logout');
+    expect(button).toBeTruthy();
+    expect(button?.textContent).toContain('登出');
   });
 });

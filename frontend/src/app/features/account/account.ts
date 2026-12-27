@@ -1,7 +1,9 @@
 import { Component, inject } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { Router } from '@angular/router';
+import { currentAppUpdatedAt, currentAppVersion } from '../../core/app-version';
 import { Auth } from '../../core/auth';
+import { Layout } from '../../core/layout';
 
 @Component({
   selector: 'app-account',
@@ -11,7 +13,10 @@ import { Auth } from '../../core/auth';
 })
 export class Account {
   protected readonly auth = inject(Auth);
+  protected readonly layout = inject(Layout);
   private readonly router = inject(Router);
+  protected readonly versionLabel = currentAppVersion();
+  protected readonly updatedLabel = currentAppUpdatedAt();
 
   protected async logout(): Promise<void> {
     await this.auth.logout();

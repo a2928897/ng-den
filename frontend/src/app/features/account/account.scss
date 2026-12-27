@@ -2,9 +2,11 @@
   display: grid;
   gap: 16px;
   max-width: 28rem;
+  padding-bottom: 88px;
 }
 
-.profile {
+.profile,
+.version {
   display: grid;
   gap: 10px;
   padding: 18px;
@@ -13,9 +15,30 @@
   border: 1px solid var(--mat-sys-outline-variant);
 }
 
+.version {
+  gap: 12px;
+}
+
+.version div {
+  display: grid;
+  gap: 4px;
+}
+
 h1,
-p {
+p,
+dt,
+dd {
   margin: 0;
+}
+
+dt {
+  color: var(--mat-sys-on-surface-variant);
+  font: var(--mat-sys-label-large);
+}
+
+dd {
+  font: var(--mat-sys-title-small);
+  overflow-wrap: anywhere;
 }
 
 .name {
@@ -33,7 +56,22 @@ p {
   color: #fff;
 }
 
-button {
+.logout {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 5;
+  min-width: 48px;
   min-height: 48px;
-  justify-self: start;
+}
+
+.logout.above-nav {
+  bottom: calc(80px + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 600px) {
+  .logout {
+    right: 24px;
+    bottom: calc(24px + env(safe-area-inset-bottom));
+  }
 }

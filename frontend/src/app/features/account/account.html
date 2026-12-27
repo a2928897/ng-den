@@ -13,5 +13,23 @@
       <p>角色：{{ member.role }}</p>
     </div>
   }
-  <button mat-stroked-button type="button" (click)="logout()">登出</button>
+  <dl class="version">
+    <div>
+      <dt>版本</dt>
+      <dd>{{ versionLabel }}</dd>
+    </div>
+    <div>
+      <dt>前端更新</dt>
+      <dd>{{ updatedLabel }}</dd>
+    </div>
+  </dl>
+  <button
+    mat-stroked-button
+    type="button"
+    class="logout"
+    [class.above-nav]="layout.compact()"
+    (click)="logout()"
+  >
+    登出
+  </button>
 </section>

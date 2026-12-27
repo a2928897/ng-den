@@ -22,6 +22,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -39,6 +41,10 @@ jobs:
         env:
           NG_DEN_API_BASE_URL: ${{ vars.NG_DEN_API_BASE_URL }}
         run: node scripts/write-api-base-url.mjs
+
+      - name: Write frontend version stamp
+        working-directory: frontend
+        run: node scripts/write-app-version.mjs
 
       - name: Build frontend for GitHub Pages
         working-directory: frontend
