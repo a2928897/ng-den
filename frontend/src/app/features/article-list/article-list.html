@@ -1,12 +1,13 @@
 <section>
   <p class="page-kicker">閱讀</p>
-  <h1 class="page-title">文章</h1>
   <app-tag-filter
     [tags]="availableTags()"
     [selected]="selectedTag()"
     [resultCount]="selectedTag() ? visibleArticles().length : null"
     listPath="/articles"
-  />
+  >
+    <h1 class="page-title">文章</h1>
+  </app-tag-filter>
   <app-page-status
     [loading]="catalog.articlesLoading() && !catalog.articlesLoaded()"
     [error]="catalog.error()"

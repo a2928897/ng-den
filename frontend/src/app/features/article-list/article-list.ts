@@ -1,7 +1,7 @@
 import { Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Catalog } from '../../core/catalog';
-import { collectTags, filterArticlesByTag, normalizeTag } from '../../core/tags';
+import { filterArticlesByTag, normalizeTag, tagOptionsFromItems } from '../../core/tags';
 import { PageStatus } from '../../shared/page-status/page-status';
 import { TagFilter } from '../../shared/tag-filter/tag-filter';
 
@@ -16,7 +16,9 @@ export class ArticleList {
   readonly tag = input('');
 
   protected readonly selectedTag = computed(() => normalizeTag(this.tag()));
-  protected readonly availableTags = computed(() => collectTags(this.catalog.articles()));
+  protected readonly availableTags = computed(() =>
+    tagOptionsFromItems(this.catalog.articles(), this.catalog.tagStats()),
+  );
   protected readonly visibleArticles = computed(() =>
     filterArticlesByTag(this.catalog.articles(), this.selectedTag()),
   );

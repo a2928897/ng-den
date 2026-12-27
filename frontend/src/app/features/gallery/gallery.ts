@@ -1,7 +1,7 @@
 import { Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Catalog } from '../../core/catalog';
-import { collectCardTags, filterImageCardsByTag, normalizeTag } from '../../core/tags';
+import { cardTagOptions, filterImageCardsByTag, normalizeTag } from '../../core/tags';
 import { ImageHeading } from '../../shared/image-heading/image-heading';
 import { PageStatus } from '../../shared/page-status/page-status';
 import { ProtectedImage } from '../../shared/protected-image/protected-image';
@@ -18,7 +18,9 @@ export class Gallery {
   readonly tag = input('');
 
   protected readonly selectedTag = computed(() => normalizeTag(this.tag()));
-  protected readonly availableTags = computed(() => collectCardTags(this.catalog.imageCards()));
+  protected readonly availableTags = computed(() =>
+    cardTagOptions(this.catalog.imageCards(), this.catalog.tagStats()),
+  );
   protected readonly visibleCards = computed(() =>
     filterImageCardsByTag(this.catalog.imageCards(), this.selectedTag()),
   );

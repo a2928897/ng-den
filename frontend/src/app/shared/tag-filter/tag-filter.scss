@@ -1,29 +1,52 @@
-.tag-filter {
+:host {
   display: grid;
   gap: 12px;
 }
 
-.toolbar {
+.title-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
+  min-width: 0;
 }
 
-button,
-a {
+.filter-toggle,
+.more,
+.selection a,
+.panel a {
   min-height: 48px;
   display: inline-flex;
   align-items: center;
   padding: 0 16px;
-  border-radius: 999px;
   text-decoration: none;
 }
 
-button {
-  border: 1px solid var(--mat-sys-outline-variant);
-  background: var(--mat-sys-surface-container);
-  color: inherit;
+.filter-toggle {
+  flex: 0 0 auto;
+  gap: 8px;
+  margin-left: auto;
+  border: 0;
+  border-radius: 12px;
+  background: var(--mat-sys-primary);
+  color: var(--mat-sys-on-primary);
+  font: var(--mat-sys-label-large);
+}
+
+.filter-toggle[aria-expanded='true'] {
+  background: var(--mat-sys-primary-container);
+  color: var(--mat-sys-on-primary-container);
+}
+
+.filter-toggle .material-symbols-outlined {
+  font-size: 20px;
+}
+
+.selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
 }
 
 .result-count {
@@ -31,8 +54,34 @@ button {
   color: var(--mat-sys-on-surface-variant);
 }
 
-.toolbar a {
+.selection a {
+  border-radius: 999px;
   color: var(--mat-sys-primary);
+}
+
+.panel {
+  display: grid;
+  gap: 12px;
+}
+
+.search {
+  display: grid;
+  gap: 8px;
+}
+
+.search span {
+  color: var(--mat-sys-on-surface-variant);
+  font: var(--mat-sys-label-large);
+}
+
+.search input {
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--mat-sys-outline);
+  background: var(--mat-sys-surface);
+  color: inherit;
+  font: inherit;
 }
 
 .panel ul {
@@ -45,6 +94,7 @@ button {
 }
 
 .panel a {
+  border-radius: 999px;
   background: var(--mat-sys-surface-container);
   color: inherit;
   border: 1px solid var(--mat-sys-outline-variant);
@@ -54,6 +104,14 @@ button {
   background: var(--mat-sys-primary-container);
   color: var(--mat-sys-on-primary-container);
   border-color: transparent;
+}
+
+.more {
+  justify-self: start;
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--mat-sys-primary);
 }
 
 .panel p {

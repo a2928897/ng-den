@@ -250,6 +250,8 @@ async def test_private_article_archives_and_cleans_inbox(settings, token_store):
     catalog = json.loads(graph.files[f"{ROOT}/Catalog/private/{OWNER}/articles-2026.json"])
     assert catalog["items"][0]["id"] == content_id
     assert catalog["items"][0]["summary"] == "Notes on agent workloads."
+    stats = json.loads(graph.files[f"{ROOT}/Catalog/private/{OWNER}/tag-stats.json"])
+    assert stats["tags"]["life"]["articles"] == 1
     manifest = json.loads(graph.files[f"{ROOT}/Catalog/private/{OWNER}/manifest.json"])
     assert manifest["catalogVersion"] == 1
     assert f"{ROOT}/Inbox/2026-12-14/{name}.md" not in graph.files

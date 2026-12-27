@@ -1,33 +1,60 @@
-<div class="tag-filter">
-  <div class="toolbar">
-    <button type="button" (click)="toggle()" [attr.aria-expanded]="open()" aria-controls="tag-filter-panel">
-      篩選
-    </button>
-    @if (selected()) {
-      <p class="result-count">標籤「{{ selected() }}」· 共 {{ resultCount() ?? 0 }} 筆</p>
-      <a [routerLink]="listPath()" (click)="close()">清除篩選</a>
-    }
+<div class="title-row">
+  <ng-content />
+  <button
+    type="button"
+    class="filter-toggle"
+    (click)="toggle()"
+    [attr.aria-expanded]="open()"
+    aria-controls="tag-filter-panel"
+  >
+    <span class="material-symbols-outlined" aria-hidden="true">tune</span>
+    篩選
+  </button>
+</div>
+@if (selected()) {
+  <div class="selection">
+    <p class="result-count">標籤「{{ selected() }}」· 共 {{ resultCount() ?? 0 }} 筆</p>
+    <a [routerLink]="listPath()" (click)="close()">清除篩選</a>
   </div>
-  @if (open()) {
-    <div id="tag-filter-panel" class="panel">
-      @if (tags().length) {
+}
+@if (open()) {
+  <div id="tag-filter-panel" class="panel">
+    @if (tags().length) {
+      <label class="search">
+        <span>搜尋標籤</span>
+        <input
+          type="search"
+          [value]="query()"
+          (input)="onQuery($event)"
+          placeholder="輸入部分文字"
+          autocomplete="off"
+        />
+      </label>
+      @if (visibleTags().length) {
         <ul>
-          @for (tag of tags(); track tag) {
+          @for (tag of visibleTags(); track tag.name) {
             <li>
               <a
                 [routerLink]="listPath()"
-                [queryParams]="{ tag }"
-                [class.active]="tag === selected()"
+                [queryParams]="{ tag: tag.name }"
+                [class.active]="tag.name === selected()"
                 (click)="close()"
               >
-                {{ tag }}
+                {{ tag.name }}
               </a>
             </li>
           }
         </ul>
       } @else {
-        <p>目前沒有可篩選的標籤。</p>
+        <p>沒有符合的標籤。</p>
       }
-    </div>
-  }
-</div>
+      @if (hiddenCount() && !expanded()) {
+        <button type="button" class="more" (click)="expand()">展開其餘 {{ hiddenCount() }} 個</button>
+      } @else if (expanded() && matchedCount() > 30) {
+        <button type="button" class="more" (click)="collapse()">收合標籤</button>
+      }
+    } @else {
+      <p>目前沒有可篩選的標籤。</p>
+    }
+  </div>
+}

@@ -322,6 +322,7 @@ async def test_catalog_article_image_and_private_isolation(settings, token_store
         unauth = client.get("/api/v1/catalog/family/manifest")
         manifest = client.get("/api/v1/catalog/family/manifest", headers=_auth(member))
         articles = client.get("/api/v1/catalog/family/articles-2026.json", headers=_auth(member))
+        tag_stats = client.get("/api/v1/catalog/family/tag-stats.json", headers=_auth(member))
         unchanged = client.get(
             "/api/v1/catalog/family/articles-2026.json",
             headers=_auth(member),
@@ -343,6 +344,8 @@ async def test_catalog_article_image_and_private_isolation(settings, token_store
     assert unauth.status_code == 401
     assert manifest.status_code == 200
     assert articles.status_code == 200
+    assert tag_stats.status_code == 200
+    assert tag_stats.json()["tags"]
     assert unchanged.status_code == 304
     assert cached.status_code == 304
     assert article.status_code == 200
