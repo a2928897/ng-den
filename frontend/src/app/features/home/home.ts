@@ -15,6 +15,11 @@ export class Home {
   protected readonly catalog = inject(Catalog);
   protected readonly recentArticles = computed(() => this.catalog.articles().slice(0, 3));
   protected readonly recentImages = computed(() => this.catalog.imageCards().slice(0, 6));
+  protected readonly showHome = computed(
+    () =>
+      !this.catalog.error() &&
+      (this.catalog.imagesLoaded() || this.catalog.articlesLoaded() || this.catalog.loaded()),
+  );
 
   constructor() {
     if (!this.catalog.loaded() && !this.catalog.loading()) {

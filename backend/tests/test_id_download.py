@@ -32,6 +32,11 @@ def _id_downloads(urls: list[str], item_id: str) -> list[str]:
     return [url for url in urls if needle in url]
 
 
+def _id_metadata(urls: list[str], item_id: str) -> list[str]:
+    needle = f"/me/drive/items/{item_id}"
+    return [url for url in urls if needle in url and "/content" not in url]
+
+
 async def test_reader_uses_stored_ids_for_meta_and_media(settings, token_store):
     graph = FakeFamilyGraph()
     _seed_users(graph)
@@ -135,6 +140,8 @@ async def test_first_catalog_read_uses_stored_item_id(settings, token_store):
     assert index["files"][f"{ROOT}/Catalog/family/images-2026.json"]["itemId"] == catalog_id
     assert _id_downloads(urls, manifest_id)
     assert _id_downloads(urls, catalog_id)
+    assert _id_metadata(urls, manifest_id) == []
+    assert _id_metadata(urls, catalog_id) == []
     assert _path_lookups(urls, "Catalog/family/manifest.json") == []
     assert _path_lookups(urls, "Catalog/family/images-2026.json") == []
 

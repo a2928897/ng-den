@@ -2,14 +2,14 @@
   <p class="page-kicker">影像</p>
   <h1 class="page-title">圖片</h1>
   <app-page-status
-    [loading]="catalog.loading()"
+    [loading]="catalog.imagesLoading() && !catalog.imagesLoaded()"
     [error]="catalog.error()"
-    [empty]="catalog.loaded() && catalog.imageCards().length === 0"
+    [empty]="catalog.imagesLoaded() && catalog.imageCards().length === 0"
     emptyTitle="目前沒有圖片"
     emptyDetail="家庭圖片歸檔後會列在這裡。"
     (retry)="catalog.load()"
   />
-  @if (!catalog.loading() && !catalog.error() && catalog.imageCards().length) {
+  @if (catalog.imagesLoaded() && !catalog.error() && catalog.imageCards().length) {
     <ul>
       @for (card of catalog.imageCards(); track card.cover.id) {
         <li>

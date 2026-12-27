@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import time
@@ -11,6 +12,7 @@ from typing import Any, Literal
 from ng_den.catalog_ids import (
     load_catalog_ids,
     record_catalog_file_ids,
+    stored_catalog_etag,
     stored_catalog_item_id,
 )
 from ng_den.json_store import load_json_record
@@ -40,7 +42,12 @@ class LibraryService:
         self.cache_ttl = cache_ttl
         self._catalog_cache: dict[str, tuple[Any, str | None, float]] = {}
         self._catalog_item_ids: dict[str, str] = {}
+        self._catalog_item_etags: dict[str, str] = {}
         self._resolved_item_ids: dict[str, str] = {}
+        self._catalog_ids_index: dict[str, Any] | None = None
+        self._catalog_ids_loaded_at = 0.0
+        self._catalog_ids_lock = asyncio.Lock()
+        self._catalog_json_inflight: dict[str, asyncio.Task[tuple[Any, str | None]]] = {}
 
     async def manifest(self, user_id: str, partition: Literal["family", "private"]) -> tuple[dict[str, Any], str | None]:
         return await self._read_manifest(user_id, partition, reuse=False)
@@ -216,30 +223,73 @@ class LibraryService:
         return f"{self.root}/Catalog/private/{user_id}"
 
     async def _load_catalog_json(self, path: str, default: Any) -> tuple[Any, str | None]:
-        stored_id = await self._catalog_id_for(path)
+        inflight = self._catalog_json_inflight.get(path)
+        if inflight is not None:
+            return await asyncio.shield(inflight)
+        task = asyncio.create_task(self._read_catalog_json(path, default))
+        self._catalog_json_inflight[path] = task
+        try:
+            return await asyncio.shield(task)
+        finally:
+            if task.done() and self._catalog_json_inflight.get(path) is task:
+                self._catalog_json_inflight.pop(path, None)
+
+    async def _read_catalog_json(self, path: str, default: Any) -> tuple[Any, str | None]:
+        stored_id, stored_etag = await self._catalog_id_for(path)
         data, etag, item_id = await load_json_record(
-            self.adapter, path, default, item_id=stored_id
+            self.adapter, path, default, item_id=stored_id, etag=stored_etag
         )
         if item_id:
             self._catalog_item_ids[path] = item_id
+            if etag:
+                self._catalog_item_etags[path] = etag
             if item_id != stored_id:
                 await self._persist_catalog_id(path, item_id, etag)
         elif data is None:
             self._catalog_item_ids.pop(path, None)
+            self._catalog_item_etags.pop(path, None)
         return data, etag
 
-    async def _catalog_id_for(self, path: str) -> str | None:
+    async def _catalog_id_for(self, path: str) -> tuple[str | None, str | None]:
         remembered = self._catalog_item_ids.get(path)
         if remembered:
-            return remembered
+            return remembered, self._catalog_item_etags.get(path)
         try:
-            index, _etag = await load_catalog_ids(self.adapter, self.root)
+            index = await self._catalog_ids()
         except OneDriveError:
-            return None
+            return None, None
         item_id = stored_catalog_item_id(index, path)
+        etag = stored_catalog_etag(index, path)
         if item_id:
             self._catalog_item_ids[path] = item_id
-        return item_id
+            if etag:
+                self._catalog_item_etags[path] = etag
+        return item_id, etag
+
+    async def _catalog_ids(self) -> dict[str, Any]:
+        cached = self._cached_catalog_ids()
+        if cached is not None:
+            return cached
+        async with self._catalog_ids_lock:
+            cached = self._cached_catalog_ids()
+            if cached is not None:
+                return cached
+            index, _etag = await load_catalog_ids(self.adapter, self.root)
+            self._remember_catalog_ids(index)
+            return index
+
+    def _cached_catalog_ids(self) -> dict[str, Any] | None:
+        if self.cache_ttl <= 0 or self._catalog_ids_index is None:
+            return None
+        if time.monotonic() - self._catalog_ids_loaded_at > self.cache_ttl:
+            return None
+        return self._catalog_ids_index
+
+    def _remember_catalog_ids(self, index: dict[str, Any]) -> None:
+        if self.cache_ttl <= 0:
+            return
+        self._catalog_ids_index = index
+        self._catalog_ids_loaded_at = time.monotonic()
 
     async def _persist_catalog_id(self, path: str, item_id: str, etag: str | None) -> None:
         # Catalog JSON writes from a reader GET are not safe: archive owns
@@ -250,6 +300,8 @@ class LibraryService:
             await record_catalog_file_ids(self.adapter, self.root, {path: (item_id, etag)})
         except OneDriveError:
             return
+        self._catalog_ids_index = None
+        self._catalog_ids_loaded_at = 0.0
 
     def _article_folder(self, item: dict[str, Any]) -> str:
         created = _created_at(item)

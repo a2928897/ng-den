@@ -11,37 +11,36 @@ export class Catalog {
   private readonly articlesState = signal<CatalogItem[]>([]);
   private readonly imagesState = signal<CatalogItem[]>([]);
   private readonly loadingState = signal(false);
+  private readonly imagesLoadingState = signal(false);
+  private readonly articlesLoadingState = signal(false);
   private readonly errorState = signal<string | null>(null);
   private readonly loadedState = signal(false);
+  private readonly imagesLoadedState = signal(false);
+  private readonly articlesLoadedState = signal(false);
+  private loadInFlight: Promise<void> | null = null;
 
   readonly articles = this.articlesState.asReadonly();
   readonly images = this.imagesState.asReadonly();
   readonly imageCards = computed(() => groupCatalogImages(this.imagesState()));
   readonly loading = this.loadingState.asReadonly();
+  readonly imagesLoading = this.imagesLoadingState.asReadonly();
+  readonly articlesLoading = this.articlesLoadingState.asReadonly();
   readonly error = this.errorState.asReadonly();
   readonly loaded = this.loadedState.asReadonly();
+  readonly imagesLoaded = this.imagesLoadedState.asReadonly();
+  readonly articlesLoaded = this.articlesLoadedState.asReadonly();
   readonly isEmpty = computed(
     () => this.loadedState() && this.articlesState().length === 0 && this.imagesState().length === 0,
   );
 
-  async load(): Promise<void> {
-    this.loadingState.set(true);
-    this.errorState.set(null);
-    try {
-      const [familyArticles, familyImages, privateArticles, privateImages] = await Promise.all([
-        this.loadPartition('family', 'articles'),
-        this.loadPartition('family', 'images'),
-        this.loadPartition('private', 'articles'),
-        this.loadPartition('private', 'images'),
-      ]);
-      this.articlesState.set(sortByCreatedAt([...familyArticles, ...privateArticles]));
-      this.imagesState.set(sortByCreatedAt([...familyImages, ...privateImages]));
-      this.loadedState.set(true);
-    } catch (error) {
-      this.errorState.set(readApiError(error, '無法載入目錄'));
-    } finally {
-      this.loadingState.set(false);
+  load(): Promise<void> {
+    if (this.loadInFlight) {
+      return this.loadInFlight;
     }
+    this.loadInFlight = this.loadCatalog().finally(() => {
+      this.loadInFlight = null;
+    });
+    return this.loadInFlight;
   }
 
   articleById(id: string): CatalogItem | undefined {
@@ -56,13 +55,60 @@ export class Catalog {
     return findImageGroup(this.imagesState(), id);
   }
 
-  private async loadPartition(
-    partition: CatalogPartition,
+  private async loadCatalog(): Promise<void> {
+    this.loadingState.set(true);
+    this.imagesLoadingState.set(true);
+    this.articlesLoadingState.set(true);
+    this.errorState.set(null);
+    try {
+      const [familyManifest, privateManifest] = await Promise.all([
+        this.loadManifest('family'),
+        this.loadManifest('private'),
+      ]);
+      const imagesTask = this.loadKind('images', familyManifest, privateManifest).then((items) => {
+        this.imagesState.set(sortByCreatedAt(items));
+        this.imagesLoadedState.set(true);
+        this.imagesLoadingState.set(false);
+      });
+      const articlesTask = this.loadKind('articles', familyManifest, privateManifest).then((items) => {
+        this.articlesState.set(sortByCreatedAt(items));
+        this.articlesLoadedState.set(true);
+        this.articlesLoadingState.set(false);
+      });
+      await Promise.all([imagesTask, articlesTask]);
+      this.loadedState.set(true);
+    } catch (error) {
+      this.errorState.set(readApiError(error, '無法載入目錄'));
+    } finally {
+      this.loadingState.set(false);
+      this.imagesLoadingState.set(false);
+      this.articlesLoadingState.set(false);
+    }
+  }
+
+  private async loadKind(
     kind: 'articles' | 'images',
+    familyManifest: CatalogManifest,
+    privateManifest: CatalogManifest,
   ): Promise<CatalogItem[]> {
-    const manifest = await firstValueFrom(
+    const [familyItems, privateItems] = await Promise.all([
+      this.loadFiles('family', kind, familyManifest),
+      this.loadFiles('private', kind, privateManifest),
+    ]);
+    return [...familyItems, ...privateItems];
+  }
+
+  private loadManifest(partition: CatalogPartition): Promise<CatalogManifest> {
+    return firstValueFrom(
       this.http.get<CatalogManifest>(apiUrl(`/api/v1/catalog/${partition}/manifest`)),
     );
+  }
+
+  private async loadFiles(
+    partition: CatalogPartition,
+    kind: 'articles' | 'images',
+    manifest: CatalogManifest,
+  ): Promise<CatalogItem[]> {
     const files = (manifest.partitions ?? [])
       .filter((entry) => entry.type === (kind === 'articles' ? 'article' : 'image'))
       .map((entry) => entry.file)

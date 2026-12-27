@@ -15,6 +15,7 @@ import {
 import { routes } from './app.routes';
 import { Auth } from './core/auth';
 import { authInterceptor } from './core/auth-interceptor';
+import { Catalog } from './core/catalog';
 import { provideServiceWorker } from '@angular/service-worker';
 
 export const appConfig: ApplicationConfig = {
@@ -27,7 +28,13 @@ export const appConfig: ApplicationConfig = {
       withViewTransitions(),
       withInMemoryScrolling({ scrollPositionRestoration: 'enabled' }),
     ),
-    provideAppInitializer(() => inject(Auth).restore()),
+    provideAppInitializer(async () => {
+      const auth = inject(Auth);
+      await auth.restore();
+      if (auth.isAuthenticated() && !auth.mustChangePassword()) {
+        void inject(Catalog).load();
+      }
+    }),
     provideServiceWorker('ngsw-worker.js', {
       enabled: !isDevMode(),
       registrationStrategy: 'registerWhenStable:30000',
