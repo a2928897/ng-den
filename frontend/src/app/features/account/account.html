@@ -1,6 +1,13 @@
 <section class="account">
   <p class="page-kicker">成員</p>
-  <h1 class="page-title">我的</h1>
+  <div class="title-row">
+    <h1 class="page-title">我的</h1>
+    @if (auth.isAdmin()) {
+      <a class="admin-link" routerLink="/account/admin" aria-label="管理者模式" title="管理者模式">
+        <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+      </a>
+    }
+  </div>
   @if (auth.member(); as member) {
     <div class="profile">
       <p class="name">

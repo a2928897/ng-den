@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { authGuard, guestGuard, passwordChangeGuard } from './core/auth-guard';
+import { adminGuard, authGuard, guestGuard, passwordChangeGuard } from './core/auth-guard';
 
 export const routes: Routes = [
   {
@@ -50,6 +50,12 @@ export const routes: Routes = [
         path: 'account',
         loadComponent: () => import('./features/account/account').then((m) => m.Account),
         title: '我的 · ng-den',
+      },
+      {
+        path: 'account/admin',
+        canActivate: [adminGuard],
+        loadComponent: () => import('./features/admin/admin').then((m) => m.Admin),
+        title: '管理者模式 · ng-den',
       },
     ],
   },

@@ -2,6 +2,8 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { currentAppVersion } from '../../core/app-version';
+import { Auth } from '../../core/auth';
+import { TEST_MEMBER } from '../../core/local-store.testing';
 import { Account } from './account';
 
 describe('Account', () => {
@@ -27,6 +29,18 @@ describe('Account', () => {
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(text).toContain(currentAppVersion());
     expect(text).toContain('前端更新');
+  });
+
+  it.each([
+    ['owner', true],
+    ['admin', true],
+    ['member', false],
+    ['viewer', false],
+  ] as const)('shows the admin gear to %s: %s', async (role, visible) => {
+    TestBed.inject(Auth)['memberState'].set({ ...TEST_MEMBER, role });
+    await fixture.whenStable();
+    const gear = (fixture.nativeElement as HTMLElement).querySelector('a[aria-label="管理者模式"]');
+    expect(gear !== null).toBe(visible);
   });
 
   it('keeps logout fixed at the lower right', () => {

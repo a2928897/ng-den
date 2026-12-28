@@ -5,6 +5,28 @@
   padding-bottom: 88px;
 }
 
+.title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.admin-link {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--mat-sys-primary);
+  text-decoration: none;
+}
+
+.admin-link:hover {
+  background: var(--mat-sys-surface-container-high);
+}
+
 .profile,
 .version {
   display: grid;

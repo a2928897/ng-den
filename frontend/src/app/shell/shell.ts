@@ -21,7 +21,7 @@ export class Shell {
     { path: '/', label: '首頁', icon: 'home', exact: true },
     { path: '/articles', label: '文章', icon: 'menu_book', exact: false },
     { path: '/gallery', label: '圖片', icon: 'photo_library', exact: false },
-    { path: '/account', label: '我的', icon: 'person', exact: true },
+    { path: '/account', label: '我的', icon: 'person', exact: false },
   ];
 
   constructor() {
