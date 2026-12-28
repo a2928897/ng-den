@@ -39,6 +39,12 @@
       }
     </header>
     <main id="main" class="content" tabindex="-1">
+      @if (catalog.updateFailed()) {
+        <div class="update-notice" role="status">
+          <p>目前顯示上次的內容，暫時無法更新。</p>
+          <button mat-button type="button" (click)="catalog.load()">再試一次</button>
+        </div>
+      }
       <router-outlet />
     </main>
   </div>

@@ -1,4 +1,4 @@
-import { Component, effect, inject, input, signal } from '@angular/core';
+import { Component, effect, inject, input, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { readApiError } from '../../core/api';
 import { Library } from '../../core/library';
@@ -24,7 +24,8 @@ export class ArticleReader {
   constructor() {
     effect(() => {
       this.id();
-      void this.reload();
+      // Untracked: a background Catalog update must not reload the open article.
+      untracked(() => void this.reload());
     });
   }
 

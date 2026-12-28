@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormField, form, maxLength, required, submit } from '@angular/forms/signals';
 import { MatButtonModule } from '@angular/material/button';
 import { Auth } from '../../core/auth';
@@ -48,7 +48,7 @@ export class InteractionPanel {
     effect(() => {
       this.targetType();
       this.targetId();
-      void this.reload();
+      untracked(() => void this.reload());
     });
   }
 

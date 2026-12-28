@@ -268,13 +268,14 @@ AI Agent 每日產出直接寫入以**內容日期**命名的資料夾（不分�
 
 Catalog 只保存列表畫面需要的資訊與位置，不保存本體與完整說明（`description` 只在圖片詳情時讀取 `meta.json`）。Catalog **不包含互動資料**，可由 `/Content` 完整重建。
 
-欄位說明重點：`width`／`height` 讓前端在圖片載入前保留正確比例；`dominantColor`、`blurhash` 為佔位預覽；`metaRevision` 供前端判斷本地快取的說明是否過期；`visibility`＋`ownerMemberId` 為權限依據（後端依此分區與過濾，不依檔名），歸檔時另帶入 `submittedBy`（所屬家人標記）供前端顯示與篩選。
+欄位說明重點：`width`／`height` 讓前端在圖片載入前保留正確比例；`dominantColor`、`blurhash` 為佔位預覽；`updatedAt` 供前端判斷本機快取的內容、說明與圖片是否過期；`visibility`＋`ownerMemberId` 為權限依據（後端依此分區與過濾，不依檔名），歸檔時另帶入 `submittedBy`（所屬家人標記）供前端顯示與篩選。
 
 ### 3.4 前端主導比對、本機快取與增量／按需同步原則
 
 - **前端主導比對**：前端開啟時先抓極輕量的 `manifest.json`（通用一份＋自己的私人一份），與本機 IndexedDB 比對各年份分區的 `revision`；沒變就 **0 請求**，有變才只抓「上次同步之後的增量（`since` / `sinceVersion`）」或變動的年份分區。
 - **歷史資料按需載入**：使用者往回查找去年或更早資料時，前端發現本機尚未快取該年份分區，才向後端按需請求該年份（例如 `images-2025.json`）並寫入本機快取。
-- **不可變媒體本機永久快取**：已下載的縮圖、顯示圖與文章本體以 `Content ID + eTag / metaRevision` 為鍵存在 PWA Cache Storage / IndexedDB，不重複向後端請求。
+- **不可變媒體本機永久快取**：已下載的縮圖、顯示圖與文章本體以 Content ID 與 Catalog 項目的 `updatedAt` 判斷版本，依成員存在 PWA Cache Storage / IndexedDB，不重複向後端請求。
+- **修改 Catalog 必須增加 `revision`**：任何方式修改年度 Catalog 檔，都要同時增加該檔與 `manifest.json` 對應分區的 `revision`；修改文章、說明或圖片時，也要更新該項目的 `updatedAt`。否則已保存舊版本的裝置看不到變更。
 
 ---
 

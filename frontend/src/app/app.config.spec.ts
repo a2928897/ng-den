@@ -11,7 +11,9 @@ describe('restoreSessionAndPrefetchCatalog', () => {
     const restore = new Promise<void>((resolve) => {
       finishRestore = resolve;
     });
-    const load = vi.fn().mockResolvedValue(undefined);
+    const hydrate = vi.fn().mockResolvedValue(undefined);
+    // The server check never finishes here; startup must not wait for it.
+    const load = vi.fn().mockReturnValue(new Promise<void>(() => undefined));
 
     TestBed.configureTestingModule({
       providers: [
@@ -24,7 +26,7 @@ describe('restoreSessionAndPrefetchCatalog', () => {
             mustChangePassword: () => false,
           },
         },
-        { provide: Catalog, useValue: { load } },
+        { provide: Catalog, useValue: { hydrate, load } },
       ],
     });
 
@@ -32,6 +34,8 @@ describe('restoreSessionAndPrefetchCatalog', () => {
     finishRestore();
     await pending;
 
+    expect(hydrate).toHaveBeenCalledTimes(1);
     expect(load).toHaveBeenCalledTimes(1);
+    expect(hydrate.mock.invocationCallOrder[0]).toBeLessThan(load.mock.invocationCallOrder[0] ?? 0);
   });
 });

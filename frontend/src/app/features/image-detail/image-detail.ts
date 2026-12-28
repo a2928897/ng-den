@@ -7,6 +7,7 @@ import {
   input,
   OnInit,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -113,7 +114,8 @@ export class ImageDetail implements OnInit {
   constructor() {
     effect(() => {
       this.id();
-      void this.reload();
+      // Untracked: a background Catalog update must not move the open slide.
+      untracked(() => void this.reload());
     });
   }
 

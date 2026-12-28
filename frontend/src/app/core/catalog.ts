@@ -2,7 +2,9 @@ import { HttpClient } from '@angular/common/http';
 import { Service, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { apiUrl, readApiError } from './api';
+import { Auth } from './auth';
 import { findImageGroup, groupCatalogImages } from './image-groups';
+import { LocalStore } from './local-store';
 import {
   CatalogFile,
   CatalogItem,
@@ -14,20 +16,44 @@ import {
 } from './models';
 import { mergeTagStats } from './tags';
 
+type CatalogKind = 'articles' | 'images';
+
+interface StoredCatalogFile {
+  kind: CatalogKind;
+  revision: number;
+  items: CatalogItem[];
+}
+
+type StoredCatalogFiles = Record<string, StoredCatalogFile>;
+
+interface CatalogSnapshot {
+  schemaVersion: 1;
+  files: StoredCatalogFiles;
+  tagStats: Record<string, TagCount>;
+}
+
+const SNAPSHOT_KEY = 'catalog';
+
 @Service()
 export class Catalog {
   private readonly http = inject(HttpClient);
+  private readonly auth = inject(Auth);
+  private readonly localStore = inject(LocalStore);
   private readonly articlesState = signal<CatalogItem[]>([]);
   private readonly imagesState = signal<CatalogItem[]>([]);
   private readonly loadingState = signal(false);
   private readonly imagesLoadingState = signal(false);
   private readonly articlesLoadingState = signal(false);
   private readonly errorState = signal<string | null>(null);
+  private readonly updateFailedState = signal(false);
   private readonly loadedState = signal(false);
   private readonly imagesLoadedState = signal(false);
   private readonly articlesLoadedState = signal(false);
   private readonly tagStatsState = signal<Record<string, TagCount>>({});
+  private files: StoredCatalogFiles = {};
   private loadInFlight: Promise<void> | null = null;
+  /** Changes when the session ends, so late responses for the previous member are ignored. */
+  private session = 0;
 
   readonly articles = this.articlesState.asReadonly();
   readonly images = this.imagesState.asReadonly();
@@ -36,6 +62,8 @@ export class Catalog {
   readonly imagesLoading = this.imagesLoadingState.asReadonly();
   readonly articlesLoading = this.articlesLoadingState.asReadonly();
   readonly error = this.errorState.asReadonly();
+  /** The last check failed, and the saved content is still on screen. */
+  readonly updateFailed = this.updateFailedState.asReadonly();
   readonly loaded = this.loadedState.asReadonly();
   readonly imagesLoaded = this.imagesLoadedState.asReadonly();
   readonly articlesLoaded = this.articlesLoadedState.asReadonly();
@@ -44,14 +72,45 @@ export class Catalog {
     () => this.loadedState() && this.articlesState().length === 0 && this.imagesState().length === 0,
   );
 
+  constructor() {
+    this.auth.onSessionEnd(() => this.reset());
+  }
+
+  /** Shows the Catalog saved on this device. Does not contact the server. */
+  async hydrate(): Promise<void> {
+    const userId = this.auth.member()?.userId;
+    const session = this.session;
+    if (!userId) {
+      return;
+    }
+    const snapshot = await this.localStore.read<CatalogSnapshot>(userId, SNAPSHOT_KEY);
+    if (
+      snapshot?.schemaVersion !== 1 ||
+      session !== this.session ||
+      this.imagesLoadedState() ||
+      this.articlesLoadedState()
+    ) {
+      return;
+    }
+    this.files = snapshot.files;
+    this.publish('images', snapshot.files);
+    this.publish('articles', snapshot.files);
+    this.tagStatsState.set(snapshot.tagStats);
+    this.loadedState.set(true);
+  }
+
+  /** Checks the server and downloads only the Catalog files that changed. */
   load(): Promise<void> {
     if (this.loadInFlight) {
       return this.loadInFlight;
     }
-    this.loadInFlight = this.loadCatalog().finally(() => {
-      this.loadInFlight = null;
+    const request = this.loadCatalog().finally(() => {
+      if (this.loadInFlight === request) {
+        this.loadInFlight = null;
+      }
     });
-    return this.loadInFlight;
+    this.loadInFlight = request;
+    return request;
   }
 
   articleById(id: string): CatalogItem | undefined {
@@ -67,49 +126,117 @@ export class Catalog {
   }
 
   private async loadCatalog(): Promise<void> {
+    const session = this.session;
     this.loadingState.set(true);
     this.imagesLoadingState.set(true);
     this.articlesLoadingState.set(true);
     this.errorState.set(null);
+    this.updateFailedState.set(false);
     try {
       const [familyManifest, privateManifest] = await Promise.all([
         this.loadManifest('family'),
         this.loadManifest('private'),
       ]);
-      const imagesTask = this.loadKind('images', familyManifest, privateManifest).then((items) => {
-        this.imagesState.set(sortByCreatedAt(items));
-        this.imagesLoadedState.set(true);
-        this.imagesLoadingState.set(false);
-      });
-      const articlesTask = this.loadKind('articles', familyManifest, privateManifest).then((items) => {
-        this.articlesState.set(sortByCreatedAt(items));
-        this.articlesLoadedState.set(true);
-        this.articlesLoadingState.set(false);
-      });
-      const statsTask = this.loadTagStats().then((stats) => {
-        this.tagStatsState.set(stats);
-      });
-      await Promise.all([imagesTask, articlesTask, statsTask]);
+      if (session !== this.session) {
+        return;
+      }
+      const loadKind = (kind: CatalogKind) =>
+        this.loadKind(kind, familyManifest, privateManifest).then((files) => {
+          if (session === this.session) {
+            this.publish(kind, files);
+          }
+          return files;
+        });
+      const [images, articles, tagStats] = await Promise.all([
+        loadKind('images'),
+        loadKind('articles'),
+        this.loadTagStats(),
+      ]);
+      if (session !== this.session) {
+        return;
+      }
+      this.files = { ...images, ...articles };
+      this.tagStatsState.set(tagStats);
       this.loadedState.set(true);
+      void this.save(tagStats);
     } catch (error) {
-      this.errorState.set(readApiError(error, '無法載入目錄'));
+      if (session !== this.session) {
+        return;
+      }
+      if (this.loadedState()) {
+        this.updateFailedState.set(true);
+      } else {
+        this.errorState.set(readApiError(error, '無法載入目錄'));
+      }
     } finally {
-      this.loadingState.set(false);
+      if (session === this.session) {
+        this.loadingState.set(false);
+        this.imagesLoadingState.set(false);
+        this.articlesLoadingState.set(false);
+      }
+    }
+  }
+
+  private publish(kind: CatalogKind, files: StoredCatalogFiles): void {
+    const items = sortByCreatedAt(
+      Object.values(files)
+        .filter((file) => file.kind === kind)
+        .flatMap((file) => file.items),
+    );
+    if (kind === 'images') {
+      this.imagesState.set(items);
+      this.imagesLoadedState.set(true);
       this.imagesLoadingState.set(false);
+    } else {
+      this.articlesState.set(items);
+      this.articlesLoadedState.set(true);
       this.articlesLoadingState.set(false);
     }
   }
 
+  private async save(tagStats: Record<string, TagCount>): Promise<void> {
+    const userId = this.auth.member()?.userId;
+    if (!userId) {
+      return;
+    }
+    const session = this.session;
+    const versions = new Map(
+      [...this.imagesState(), ...this.articlesState()].map((item) => [item.id, item.updatedAt]),
+    );
+    const snapshot: CatalogSnapshot = { schemaVersion: 1, files: this.files, tagStats };
+    await this.localStore.write(userId, SNAPSHOT_KEY, snapshot);
+    if (session === this.session) {
+      await this.localStore.retain(userId, versions);
+    }
+  }
+
+  private reset(): void {
+    this.session += 1;
+    this.files = {};
+    this.loadInFlight = null;
+    this.articlesState.set([]);
+    this.imagesState.set([]);
+    this.tagStatsState.set({});
+    this.loadedState.set(false);
+    this.imagesLoadedState.set(false);
+    this.articlesLoadedState.set(false);
+    this.loadingState.set(false);
+    this.imagesLoadingState.set(false);
+    this.articlesLoadingState.set(false);
+    this.errorState.set(null);
+    this.updateFailedState.set(false);
+  }
+
   private async loadKind(
-    kind: 'articles' | 'images',
+    kind: CatalogKind,
     familyManifest: CatalogManifest,
     privateManifest: CatalogManifest,
-  ): Promise<CatalogItem[]> {
-    const [familyItems, privateItems] = await Promise.all([
+  ): Promise<StoredCatalogFiles> {
+    const [familyFiles, privateFiles] = await Promise.all([
       this.loadFiles('family', kind, familyManifest),
       this.loadFiles('private', kind, privateManifest),
     ]);
-    return [...familyItems, ...privateItems];
+    return { ...familyFiles, ...privateFiles };
   }
 
   private async loadTagStats(): Promise<Record<string, TagCount>> {
@@ -142,29 +269,39 @@ export class Catalog {
 
   private async loadFiles(
     partition: CatalogPartition,
-    kind: 'articles' | 'images',
+    kind: CatalogKind,
     manifest: CatalogManifest,
-  ): Promise<CatalogItem[]> {
-    const files = (manifest.partitions ?? [])
+  ): Promise<StoredCatalogFiles> {
+    const entries = (manifest.partitions ?? [])
       .filter((entry) => entry.type === (kind === 'articles' ? 'article' : 'image'))
-      .map((entry) => entry.file)
-      .filter((file): file is string => typeof file === 'string' && file.length > 0);
-    if (files.length === 0) {
-      return [];
-    }
-    const catalogs = await Promise.all(
-      files.map((file) =>
-        firstValueFrom(
-          this.http.get<CatalogFile>(apiUrl(`/api/v1/catalog/${partition}/${file}`)),
-        ).catch((error: unknown) => {
-          if (isNotFound(error)) {
-            return { items: [] } satisfies CatalogFile;
-          }
-          throw error;
-        }),
-      ),
+      .filter((entry) => typeof entry.file === 'string' && entry.file.length > 0);
+    const files = await Promise.all(
+      entries.map(async (entry): Promise<[string, StoredCatalogFile]> => {
+        const key = `${partition}/${entry.file}`;
+        const saved = this.files[key];
+        if (saved && entry.revision > 0 && saved.revision === entry.revision) {
+          return [key, saved];
+        }
+        return [key, await this.loadFile(key, kind)];
+      }),
     );
-    return catalogs.flatMap((catalog) => catalog.items ?? []);
+    return Object.fromEntries(files);
+  }
+
+  private async loadFile(key: string, kind: CatalogKind): Promise<StoredCatalogFile> {
+    try {
+      const catalog = await firstValueFrom(
+        this.http.get<CatalogFile>(apiUrl(`/api/v1/catalog/${key}`)),
+      );
+      // Keep the revision of the downloaded file, not the manifest's, so a file
+      // that lags behind its manifest is downloaded again on the next check.
+      return { kind, revision: catalog.revision ?? 0, items: catalog.items ?? [] };
+    } catch (error) {
+      if (isNotFound(error)) {
+        return { kind, revision: 0, items: [] };
+      }
+      throw error;
+    }
   }
 }
 

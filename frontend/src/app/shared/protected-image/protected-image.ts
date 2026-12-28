@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Media } from '../../core/media';
 import { MediaVariant } from '../../core/models';
 
@@ -37,8 +37,8 @@ export class ProtectedImage {
       let cancelled = false;
       this.failed.set(false);
       this.src.set(null);
-      void this.media
-        .objectUrl(id, variant, order)
+      // Untracked: a Catalog update must not blank images that are already shown.
+      void untracked(() => this.media.objectUrl(id, variant, order))
         .then((url) => {
           if (!cancelled) {
             this.src.set(url);

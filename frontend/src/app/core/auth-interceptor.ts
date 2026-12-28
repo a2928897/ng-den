@@ -1,5 +1,5 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
-import { inject } from '@angular/core';
+import { inject, untracked } from '@angular/core';
 import { catchError, from, switchMap, throwError } from 'rxjs';
 import { Auth } from './auth';
 
@@ -12,34 +12,36 @@ function isPublicAuthUrl(url: string): boolean {
 }
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  if (!isApiUrl(req.url) || isPublicAuthUrl(req.url)) {
+    return next(req);
+  }
   const auth = inject(Auth);
-  const token = auth.accessToken();
-  const authed =
-    token && isApiUrl(req.url) && !isPublicAuthUrl(req.url)
-      ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } })
-      : req;
+  const send = (token: string) =>
+    next(req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }));
+  const refreshThenSend = () =>
+    from(auth.refresh()).pipe(
+      switchMap((ok) => {
+        const token = untracked(auth.accessToken);
+        if (ok && token) {
+          return send(token);
+        }
+        // A kept refresh token means the server was unreachable, not that it refused.
+        const status = auth.refreshToken() ? 0 : 401;
+        return throwError(() => new HttpErrorResponse({ status, url: req.url }));
+      }),
+    );
 
-  return next(authed).pipe(
+  // Untracked: a request started inside an effect must not rerun it on token renewal.
+  const token = untracked(auth.accessToken);
+  if (!token) {
+    return auth.refreshToken() ? refreshThenSend() : next(req);
+  }
+  return send(token).pipe(
     catchError((error: unknown) => {
-      if (
-        !(error instanceof HttpErrorResponse) ||
-        error.status !== 401 ||
-        !isApiUrl(req.url) ||
-        isPublicAuthUrl(req.url) ||
-        !auth.refreshToken()
-      ) {
+      if (!(error instanceof HttpErrorResponse) || error.status !== 401 || !auth.refreshToken()) {
         return throwError(() => error);
       }
-      return from(auth.refresh()).pipe(
-        switchMap((ok) => {
-          const nextToken = auth.accessToken();
-          if (!ok || !nextToken) {
-            auth.clearSession();
-            return throwError(() => error);
-          }
-          return next(req.clone({ setHeaders: { Authorization: `Bearer ${nextToken}` } }));
-        }),
-      );
+      return refreshThenSend();
     }),
   );
 };
