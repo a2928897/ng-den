@@ -1,0 +1,46 @@
+<section class="admin">
+  <a class="back" routerLink="/account">
+    <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+    返回我的
+  </a>
+  <h1 class="page-title">管理者模式</h1>
+
+  <section class="tool" aria-labelledby="tag-stats-title">
+    <div class="tool-head">
+      <h2 id="tag-stats-title">標籤統計</h2>
+      <div class="actions">
+        @for (entry of kinds; track entry.kind) {
+          <button
+            type="button"
+            [attr.aria-expanded]="selected() === entry.kind"
+            aria-controls="tag-stats-result"
+            (click)="select(entry.kind)"
+          >
+            {{ entry.label }}
+          </button>
+        }
+      </div>
+    </div>
+
+    <div id="tag-stats-result" class="result">
+      @if (selected()) {
+        @if (ready()) {
+          <p class="summary" role="status">{{ selectedLabel() }}，共 {{ tags().length }} 個</p>
+          <ul>
+            @for (tag of tags(); track tag.name) {
+              <li>
+                {{ tag.name }} <span class="count">({{ tag.count }})</span>
+              </li>
+            }
+          </ul>
+        } @else {
+          <app-page-status
+            [loading]="!catalog.error()"
+            [error]="catalog.error()"
+            (retry)="catalog.load()"
+          />
+        }
+      }
+    </div>
+  </section>
+</section>

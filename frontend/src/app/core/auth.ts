@@ -23,6 +23,11 @@ export class Auth {
   readonly restoring = this.restoringState.asReadonly();
   readonly isAuthenticated = computed(() => this.memberState() !== null);
   readonly mustChangePassword = computed(() => this.memberState()?.mustChangePassword === true);
+  /** Only decides what to show. The backend must check the role for every admin operation. */
+  readonly isAdmin = computed(() => {
+    const role = this.memberState()?.role;
+    return role === 'owner' || role === 'admin';
+  });
   readonly canWrite = computed(() => {
     const role = this.memberState()?.role;
     return role === 'owner' || role === 'admin' || role === 'member';

@@ -1,13 +1,13 @@
 import { Component, inject } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { currentAppUpdatedAt, currentAppVersion } from '../../core/app-version';
 import { Auth } from '../../core/auth';
 import { Layout } from '../../core/layout';
 
 @Component({
   selector: 'app-account',
-  imports: [MatButtonModule],
+  imports: [MatButtonModule, RouterLink],
   templateUrl: './account.html',
   styleUrl: './account.scss',
 })

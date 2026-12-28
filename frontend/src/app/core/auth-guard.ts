@@ -17,6 +17,10 @@ export const authGuard: CanActivateFn = async () => {
   return true;
 };
 
+/** Runs inside the shell, after authGuard has restored the session. */
+export const adminGuard: CanActivateFn = () =>
+  inject(Auth).isAdmin() || inject(Router).parseUrl('/account');
+
 export const guestGuard: CanActivateFn = async () => {
   const auth = inject(Auth);
   const router = inject(Router);
