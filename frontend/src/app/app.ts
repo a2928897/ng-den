@@ -1,9 +1,9 @@
 import { afterNextRender, Component, inject, signal } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, NavigationError, Router, RouterOutlet } from '@angular/router';
+import { filter, take } from 'rxjs';
 import { Auth } from './core/auth';
 import { BootSplash } from './shell/boot-splash/boot-splash';
-
-const SPLASH_MS = 1000;
 
 @Component({
   selector: 'app-root',
@@ -15,16 +15,17 @@ export class App {
   protected readonly showSplash = signal(this.auth.isAuthenticated());
 
   constructor() {
-    afterNextRender(() => this.finishBootSplash());
-  }
-
-  private finishBootSplash(): void {
-    document.documentElement.classList.remove('boot-pending');
-    document.getElementById('boot-splash')?.remove();
-    if (!this.auth.isAuthenticated()) {
-      this.showSplash.set(false);
-      return;
-    }
-    window.setTimeout(() => this.showSplash.set(false), SPLASH_MS);
+    afterNextRender(() => {
+      document.documentElement.classList.remove('boot-pending');
+      document.getElementById('boot-splash')?.remove();
+    });
+    // The splash only covers the time until the first page is ready.
+    inject(Router)
+      .events.pipe(
+        filter((event) => event instanceof NavigationEnd || event instanceof NavigationError),
+        take(1),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => this.showSplash.set(false));
   }
 }

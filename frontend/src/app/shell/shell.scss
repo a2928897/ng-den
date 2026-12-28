@@ -66,6 +66,27 @@
   min-height: 0;
 }
 
+.update-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 4px 8px 4px 16px;
+  border-radius: 12px;
+  background: var(--mat-sys-surface-container-high);
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.update-notice p {
+  margin: 0;
+}
+
+.update-notice button {
+  flex: none;
+  min-height: 48px;
+}
+
 .rail {
   display: flex;
   flex-direction: column;

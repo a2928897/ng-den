@@ -1,17 +1,21 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Service, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { apiUrl, readApiError } from './api';
+import { LocalStore } from './local-store';
 import { LoginResponse, MemberProfile } from './models';
 
 const REFRESH_KEY = 'ng-den.refreshToken';
+const MEMBER_KEY = 'ng-den.member';
 
 @Service()
 export class Auth {
   private readonly http = inject(HttpClient);
+  private readonly localStore = inject(LocalStore);
   private readonly accessTokenState = signal<string | null>(null);
   private readonly memberState = signal<MemberProfile | null>(null);
   private readonly restoringState = signal(true);
+  private readonly sessionEndHandlers: Array<() => void> = [];
   private refreshInFlight: Promise<boolean> | null = null;
 
   readonly accessToken = this.accessTokenState.asReadonly();
@@ -28,6 +32,15 @@ export class Auth {
     return localStorage.getItem(REFRESH_KEY);
   }
 
+  /** Runs when the member signs out or the server rejects the session. */
+  onSessionEnd(handler: () => void): void {
+    this.sessionEndHandlers.push(handler);
+  }
+
+  /**
+   * Opens with the member saved on this device and checks the session in the
+   * background. Waits for the server only when no member has been saved yet.
+   */
   async restore(): Promise<void> {
     this.restoringState.set(true);
     try {
@@ -35,10 +48,13 @@ export class Auth {
         this.clearSession();
         return;
       }
-      const ok = await this.refresh();
-      if (!ok) {
-        this.clearSession();
+      const saved = readSavedMember();
+      if (saved) {
+        this.memberState.set(saved);
+        void this.refresh();
+        return;
       }
+      await this.refresh();
     } finally {
       this.restoringState.set(false);
     }
@@ -52,6 +68,10 @@ export class Auth {
     return response.member;
   }
 
+  /**
+   * Resolves to false when no new access token was issued. The session ends
+   * only if the server rejects it; a lost connection keeps the member signed in.
+   */
   async refresh(): Promise<boolean> {
     if (this.refreshInFlight) {
       return this.refreshInFlight;
@@ -76,7 +96,7 @@ export class Auth {
   async logout(): Promise<void> {
     const refreshToken = this.refreshToken();
     try {
-      if (refreshToken && this.accessTokenState()) {
+      if (refreshToken) {
         await firstValueFrom(
           this.http.post(apiUrl('/api/v1/auth/logout'), { refreshToken }),
         );
@@ -89,9 +109,17 @@ export class Auth {
   }
 
   clearSession(): void {
+    const userId = this.memberState()?.userId ?? readSavedMember()?.userId;
     this.accessTokenState.set(null);
     this.memberState.set(null);
     localStorage.removeItem(REFRESH_KEY);
+    localStorage.removeItem(MEMBER_KEY);
+    for (const handler of this.sessionEndHandlers) {
+      handler();
+    }
+    if (userId) {
+      void this.localStore.clear(userId);
+    }
   }
 
   errorMessage(error: unknown): string {
@@ -103,9 +131,17 @@ export class Auth {
       const response = await firstValueFrom(
         this.http.post<LoginResponse>(apiUrl('/api/v1/auth/refresh'), { refreshToken }),
       );
+      // The member may have signed out while this request was running.
+      if (this.refreshToken() !== refreshToken) {
+        return false;
+      }
       this.applySession(response);
       return true;
-    } catch {
+    } catch (error) {
+      const rejected = error instanceof HttpErrorResponse && error.status === 401;
+      if (rejected && this.refreshToken() === refreshToken) {
+        this.clearSession();
+      }
       return false;
     }
   }
@@ -114,5 +150,21 @@ export class Auth {
     this.accessTokenState.set(response.accessToken);
     this.memberState.set(response.member);
     localStorage.setItem(REFRESH_KEY, response.refreshToken);
+    localStorage.setItem(MEMBER_KEY, JSON.stringify(response.member));
+  }
+}
+
+function readSavedMember(): MemberProfile | null {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(MEMBER_KEY) ?? 'null');
+    const valid =
+      typeof saved === 'object' &&
+      saved !== null &&
+      'userId' in saved &&
+      typeof saved.userId === 'string' &&
+      saved.userId.length > 0;
+    return valid ? (saved as MemberProfile) : null;
+  } catch {
+    return null;
   }
 }
