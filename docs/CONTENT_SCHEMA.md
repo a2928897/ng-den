@@ -325,7 +325,7 @@ Catalog 只保存列表畫面需要的資訊與位置，不保存本體與完整
 
 ## 6. 後端歸檔流程（對照用）
 
-投遞閘道在本體與 sidecar 寫入 `/Inbox` 後即回覆成功。下列歸檔步驟在背景執行，不擋住投遞回覆。
+投遞閘道在本體與 sidecar 寫入 `/Inbox` 後即回覆成功，不等下列歸檔步驟。正式環境設定 Cloud Tasks 佇列後，由佇列任務觸發歸檔；本機未設定佇列時在背景執行。
 
 1. Delta API 偵測 `/Inbox/{date}/` 新增檔案 → 以 basename 配對本體與 `.meta.json`
 2. 依第 1.4 節驗證；失敗 → 記入 `ingestion-state.json` 的 `errors`，保留在 Inbox

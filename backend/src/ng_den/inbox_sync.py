@@ -16,7 +16,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import httpx
+
 from ng_den.archive import DATE_FOLDER_RE, ArchiveJob, ArchiveResult
+from ng_den.archive_lock import DEFAULT_LOCK_WAIT_SECONDS, ArchiveLockHeldError
 from ng_den.onedrive import NotAuthorizedError, OneDriveAdapter, OneDriveError
 
 log = logging.getLogger("ng_den.inbox_sync")
@@ -74,6 +77,8 @@ DELTA_TOKEN_SUFFIX = "/System/delta-token.json"
 SYNC_HISTORY_SUFFIX = "/System/sync-history.json"
 MAX_DELTA_PAGES = 50
 MAX_HISTORY = 20
+# Cloud Tasks retries a held lock later, so a task does not wait and bill for it.
+TASK_LOCK_WAIT_SECONDS = 5.0
 
 
 @dataclass
@@ -124,13 +129,43 @@ class InboxSync:
                     inbox_changed=False,
                 )
 
-    async def _run_locked(self, *, trigger: str, min_age_seconds: float | None) -> InboxSyncResult:
+    async def run_task(self, *, budget_seconds: float | None = None) -> InboxSyncResult:
+        """Run for a Cloud Tasks delivery.
+
+        Raises instead of waiting or skipping, so the caller can answer with a
+        status that makes Cloud Tasks retry. Files are taken at any age: the
+        task is created right after an upload finished.
+        """
+        if self._lock.locked():
+            raise ArchiveLockHeldError()
+        async with self._lock:
+            return await self._run_locked(
+                trigger="task",
+                min_age_seconds=0,
+                lock_wait_seconds=TASK_LOCK_WAIT_SECONDS,
+                budget_seconds=budget_seconds,
+            )
+
+    async def _run_locked(
+        self,
+        *,
+        trigger: str,
+        min_age_seconds: float | None,
+        lock_wait_seconds: float = DEFAULT_LOCK_WAIT_SECONDS,
+        budget_seconds: float | None = None,
+    ) -> InboxSyncResult:
         detection, inbox_changed = await self._detect()
         pending = await self._pending_count()
         archive = ArchiveResult()
         if pending:
             age = self.min_age_seconds if min_age_seconds is None else min_age_seconds
-            archive = await ArchiveJob(self.adapter, self.root, min_age_seconds=age).run()
+            archive = await ArchiveJob(
+                self.adapter,
+                self.root,
+                min_age_seconds=age,
+                lock_wait_seconds=lock_wait_seconds,
+                budget_seconds=budget_seconds,
+            ).run()
         result = InboxSyncResult(
             trigger=trigger,
             detection=detection,
@@ -150,6 +185,14 @@ class InboxSync:
         return result
 
     async def _detect(self) -> tuple[str, bool]:
+        try:
+            return await self._detect_delta()
+        except httpx.RequestError as exc:
+            # Detection is only reported; the folder scan decides what to archive.
+            log.warning("inbox delta failed (%s); using folder scan", type(exc).__name__)
+            return "scan", False
+
+    async def _detect_delta(self) -> tuple[str, bool]:
         inbox = f"{self.root}/Inbox"
         stored = await self._load_delta_token()
         try:
@@ -228,6 +271,12 @@ class InboxSync:
         await self._put_json(f"{self.root}{DELTA_TOKEN_SUFFIX}", payload)
 
     async def _record_history(self, result: InboxSyncResult) -> None:
+        try:
+            await self._append_history(result)
+        except (OneDriveError, httpx.RequestError) as exc:
+            log.warning("could not write sync history: %s", type(exc).__name__)
+
+    async def _append_history(self, result: InboxSyncResult) -> None:
         path = f"{self.root}{SYNC_HISTORY_SUFFIX}"
         data = await self._load_json(path)
         history: list[Any]
@@ -248,11 +297,8 @@ class InboxSync:
             }
         )
         payload = {"schemaVersion": 1, "runs": history[-MAX_HISTORY:]}
-        try:
-            await self.adapter.ensure_folder(f"{self.root}/System")
-            await self._put_json(path, payload)
-        except OneDriveError:
-            log.info("could not write sync history")
+        await self.adapter.ensure_folder(f"{self.root}/System")
+        await self._put_json(path, payload)
 
     async def _load_json(self, path: str) -> Any:
         try:

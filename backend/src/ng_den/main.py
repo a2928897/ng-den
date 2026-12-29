@@ -6,7 +6,8 @@ Run locally (from ``backend/``)::
 
 Owner OneDrive / OAuth / inbox-sync routes require ``OWNER_API_KEY``
 (``X-Owner-Key`` or ``Authorization: Bearer``). A family member JWT is
-not accepted. PoC smoke-test routes stay off unless ``ENABLE_POC_ROUTES``
+not accepted. inbox-sync also accepts the OIDC token of the configured
+Cloud Tasks service account. PoC smoke-test routes stay off unless ``ENABLE_POC_ROUTES``
 is true, and still require the owner key.
 
 Full-mode reader CORS is an explicit allowlist from ``CORS_ALLOWED_ORIGINS``.
@@ -20,15 +21,24 @@ import hashlib
 import hmac
 import time
 from contextlib import asynccontextmanager
+from typing import Any
 from urllib.parse import parse_qsl
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 from ng_den.agents import AgentRegistrySource, CachedAgentRegistry, OneDriveAgentRegistryStore
+from ng_den.archive_lock import ArchiveLockLostError
+from ng_den.archive_tasks import (
+    AcceptedUpload,
+    ArchiveTaskQueue,
+    ArchiveTaskVerifier,
+    ArchiveTrigger,
+    run_archive_task,
+)
 from ng_den.config import Settings
 from ng_den.family_api import IpRateLimiter, WriteRateLimiter, build_family_router
 from ng_den.family_auth import RefreshSessionStore
@@ -193,6 +203,8 @@ def create_app(
     rate_limiter: SlidingWindowRateLimiter | None = None,
     login_ip_limiter: IpRateLimiter | None = None,
     interaction_write_limiter: WriteRateLimiter | None = None,
+    archive_task_queue: ArchiveTaskQueue | None = None,
+    archive_task_verifier: ArchiveTaskVerifier | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     own_client = http_client is None
@@ -224,7 +236,28 @@ def create_app(
 
     archive_after_ingest = ArchiveAfterIngest(inbox_sync)
 
-    def kick_archive_after_ingest() -> None:
+    archive_trigger: ArchiveTrigger | None = None
+    if settings.archive_tasks_configured:
+        archive_trigger = ArchiveTrigger(
+            adapter,
+            archive_task_queue
+            or ArchiveTaskQueue(
+                client,
+                queue=settings.archive_tasks_queue,
+                url=settings.archive_tasks_url,
+                service_account=settings.archive_tasks_service_account,
+                audience=settings.archive_tasks_token_audience,
+            ),
+        )
+        archive_task_verifier = archive_task_verifier or ArchiveTaskVerifier(
+            audience=settings.archive_tasks_token_audience,
+            service_account=settings.archive_tasks_service_account,
+        )
+
+    async def archive_accepted_upload(upload: AcceptedUpload) -> None:
+        if archive_trigger is not None:
+            await archive_trigger.upload_accepted(upload)
+            return
         if not settings.archive_after_ingest:
             return
         if not settings.is_configured or not store.has_token:
@@ -236,7 +269,8 @@ def create_app(
         stop = asyncio.Event()
         watch_task: asyncio.Task[None] | None = None
         if (
-            settings.archive_watch_enabled
+            not settings.archive_tasks_configured
+            and settings.archive_watch_enabled
             and settings.archive_watch_interval_sec > 0
             and settings.is_configured
         ):
@@ -312,7 +346,7 @@ def create_app(
             cached_registry,
             settings,
             rate_limiter=rate_limiter,
-            on_accepted=kick_archive_after_ingest,
+            on_accepted=archive_accepted_upload,
         )
     )
 
@@ -395,18 +429,31 @@ def create_app(
         return {**base, "connected": True, "me": me, "drive": drive}
 
     @app.post("/api/v1/system/inbox-sync")
-    async def inbox_sync_now(request: Request) -> dict:
-        """Detect Inbox changes and archive ready items. Owner full-mode only."""
+    async def inbox_sync_now(request: Request) -> Any:
+        """Archive ready Inbox items, for the owner or for a Cloud Tasks delivery."""
+        if (
+            settings.archive_tasks_configured
+            and archive_task_verifier is not None
+            and await archive_task_verifier.accepts(request.headers.get("authorization"))
+        ):
+            status_code, body = await run_archive_task(
+                inbox_sync,
+                budget_seconds=settings.archive_task_budget_sec,
+                retry_count=request.headers.get("x-cloudtasks-taskretrycount"),
+            )
+            return JSONResponse(body, status_code=status_code)
         _require_owner(settings, request)
         _require_configured(settings)
         if not store.has_token:
             raise HTTPException(status_code=401, detail="OneDrive is not connected")
         try:
             result = await inbox_sync.run(trigger="http")
-        except NotAuthorizedError as exc:
-            raise _graph_error(exc) from exc
         except OneDriveError as exc:
             raise _graph_error(exc) from exc
+        except ArchiveLockLostError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except httpx.RequestError as exc:
+            raise HTTPException(status_code=502, detail=f"OneDrive network error: {type(exc).__name__}") from exc
         return result.to_dict()
 
     # -- OneDrive PoC surface (off unless ENABLE_POC_ROUTES) --------------

@@ -52,6 +52,7 @@
 > 46. **開源文件與圖片路徑維持現況（2026-12-27）**：倉庫與提示詞範本只保留佔位符。家庭圖片繼續由閱讀器 Backend 驗證後代理下載，不改成前端直連 OneDrive。規格中的永久圖片快取仍待實作。
 > 47. **開啟時先顯示本機內容（2026-12-28）**：裝置上已有登入資訊時直接進入頁面，先顯示上次保存的目錄、文章與圖片，再於背景確認登入並檢查新內容，有變更才局部更新。連不上伺服器時保留登入與畫面上的內容；伺服器拒絕登入時才回到登入頁。登出會清除該成員在這台裝置上的內容（3.2、8.8、8.11、8.12）。
 > 48. **管理者模式與標籤統計（2026-12-28）**：「我的」頁標題右側新增齒輪，只有 owner 與 admin 看得到，點開進入管理者模式。第一項功能是「標籤統計」，可分別查看文章與圖片的所有標籤和使用次數。之後的帳號維護等管理功能也放在這裡（8.15）。
+> 49. **以佇列觸發歸檔（2026-12-29）**：Cloud Run 回覆後就不再給 CPU，背景歸檔會被中斷。設定 Google Cloud Tasks 佇列後，投遞閘道寫入 `/Inbox`、建立一個歸檔任務，再回覆 Muse；Cloud Tasks 呼叫完整模式後端，歸檔在該請求內做完才回應。不新增第三個服務，也不用排程。沒有設定佇列時，本機維持原本的背景歸檔與監看（3.1.2）。
 
 ## 核心定位
 
@@ -180,13 +181,24 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 
 內容進入 `/Inbox` 後，Backend **自動**完成驗證並歸檔至 `/Content` 與 Catalog，不需人工執行歸檔指令。
 
-- **Muse 投遞閘道**：成功寫入 `/Inbox` 後立即回覆投遞成功，再於背景執行 Inbox 歸檔。投遞回覆不等待歸檔完成
-- **直接寫入 `/Inbox` 的檔案**（例如 Grok Bot 以原生 OneDrive 連線寫入）：由 Backend 監看偵測後歸檔
+- **Muse 投遞閘道**：成功寫入 `/Inbox` 後回覆投遞成功，不等待歸檔完成。有設定佇列時，先建立歸檔任務再回覆；沒有設定時，於背景執行歸檔
+- **直接寫入 `/Inbox` 的檔案**（例如 Grok Bot 以原生 OneDrive 連線寫入）：由 Backend 監看偵測後歸檔。設定佇列後監看關閉，這類檔案會在下一個歸檔任務或手動歸檔時一併處理
 - **組圖**：未到齊時等待整組到齊，不提前歸檔（見 3.1.3）
-- **跨行程鎖定**：歸檔開始前必須取得 OneDrive `/System/archive.lock`。本機行程內的鎖不夠；完整模式監看、投遞後歸檔與手動 `archive` 可能同時跑。鎖逾時後可被接手，結束時釋放。
+- **跨行程鎖定**：歸檔開始前必須取得 OneDrive `/System/archive.lock`。本機行程內的鎖不夠；完整模式監看、投遞後歸檔、佇列任務與手動 `archive` 可能同時跑。鎖的效期 10 分鐘，執行期間持續續期；逾時後可被接手，結束時釋放。執行中若失去鎖，必須立即停止寫入。
 - **同一來源只寫一次**：同一組來源檔若已寫入 `/Content` 與 Catalog，後來的歸檔沿用既有 Content ID，不新增第二篇貼文。
 
-歸檔失敗的項目保留在 `/Inbox`，待下次同步重試。清理 `/Inbox` 仍只在內容已寫入 `/Content` 且 Catalog 更新成功後進行。
+歸檔失敗的項目保留在 `/Inbox`，待下次同步重試。清理 `/Inbox` 仍只在內容已寫入 `/Content` 且 Catalog 更新成功後進行。每歸檔一篇就保存一次匯入狀態；單一項目或組圖遇到網路逾時、斷線時只記為該項失敗，其餘照常歸檔。
+
+**佇列觸發（2026-12-29 確認）**
+
+- **建立時機**：檔案寫入 `/Inbox` 之後、回覆 Muse 之前。組圖只在整組到齊時建立一個任務，不為每張圖各跑一次。
+- **執行位置**：沿用 `POST /api/v1/system/inbox-sync`。歸檔在請求內完成才回應。每次歸檔會處理 `/Inbox` 裡所有已就緒的內容。
+- **建立失敗**：短暫錯誤在同一請求內重試。仍失敗時 Muse 依然收到成功，並寫入一行 ERROR 日誌；下一次投遞會補建任務，也可手動歸檔。不退回背景歸檔，以免與其他歸檔重疊又被中斷。
+- **重試**：鎖被占用、失去鎖、網路錯誤、OneDrive 暫時性錯誤或時間用盡時回非 2xx，由 Cloud Tasks 有限次重試。內容不合格等重試也無用的錯誤回 2xx 並留在 `/Inbox`，不無限重試。
+- **驗證**：任務帶專用服務帳號的 OIDC Token，由 Backend 驗證簽章、audience 與服務帳號 email。任務內容不放擁有者金鑰。
+- **時間上限**：Cloud Tasks 單次最長 30 分鐘。執行超過 25 分鐘就不再開始新的貼文，先保存並釋放鎖，剩下的由重試接續。
+- **不重疊**：設定佇列後，兩個服務都關閉投遞後背景歸檔與定期監看。手動歸檔維持可用。
+- **設定**：`ARCHIVE_TASKS_QUEUE`、`ARCHIVE_TASKS_URL`、`ARCHIVE_TASKS_SERVICE_ACCOUNT` 必須三個一起設定，只設定一部分時服務拒絕啟動。實值只放在部署環境。
 
 #### 3.1.3 組圖合併歸檔（2026-12-25 確認）
 
@@ -316,7 +328,7 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 - 內容權限以 sidecar／Catalog 的 `visibility`＋`ownerMemberId` 為準（檔名權限段僅供辨識）；`private` 歸入 `/Content/Private/{memberId}` 與 `/Catalog/private/{memberId}`，`family` 歸入 `/Content/Family` 與 `/Catalog/family`；未宣告預設 `private`，擁有者亦不得檢視他人私人內容
 - 同一路徑若可能被重複提交，檔名應包含穩定 Content ID 或日期＋slug，避免無意義的重複檔
 - Backend 更新 Catalog、UserData、System 時使用 OneDrive `eTag`／`If-Match`，衝突時重新讀取、重新套用操作後再寫入
-- Inbox 歸檔必須跨行程互斥：以 `/System/archive.lock` 串行兩個以上的歸檔寫入者。同一來源檔已歸檔時沿用既有 Content ID，不得因重疊執行再寫一篇 Catalog 項目
+- Inbox 歸檔必須跨行程互斥：以 `/System/archive.lock` 串行兩個以上的歸檔寫入者，取得、接手與續期都以 `If-Match` 條件寫入。同一來源檔已歸檔時沿用既有 Content ID，不得因重疊執行再寫一篇 Catalog 項目
 - 未完成上傳的檔案不得進入 Catalog；Backend 應以檔案大小穩定、必要 sidecar Metadata 齊全作為可處理條件
 - `/Inbox` 項目僅在內容已寫入 `/Content` 且 Catalog 更新成功後才清理
 - 互動資料**依內容分檔**（一張圖片一個互動檔），把衝突範圍縮小到「同一張圖片被多位成員同時操作」
@@ -714,7 +726,7 @@ AI Agent 在 `/Inbox/{date}/` 以 `{prefix}--{memberHandle}--{visibility}--{slug
 
 - 權限檢查**只在 Backend 執行**；前端依角色隱藏按鈕只是體驗優化，不是安全機制
 - owner 只有一位，即 OneDrive 擁有者；owner 登入 App 同樣使用平台帳號密碼，與其 Microsoft 帳號無關
-- OneDrive 授權、列出／寫入 OneDrive、中斷連線與 inbox sync 屬於擁有者操作。Backend 必須拒絕未持有擁有者憑證的呼叫；家人登入 JWT（含 owner 角色）不能當作該憑證。這項拒絕必須在應用層完成，不能只靠 Cloud Run IAM
+- OneDrive 授權、列出／寫入 OneDrive、中斷連線與 inbox sync 屬於擁有者操作。Backend 必須拒絕未持有擁有者憑證的呼叫；家人登入 JWT（含 owner 角色）不能當作該憑證。這項拒絕必須在應用層完成，不能只靠 Cloud Run IAM。唯一例外是 inbox sync 另外接受歸檔佇列專用服務帳號的 OIDC Token，該 Token 不能用於其他擁有者路由
 
 #### 帳號開通流程（第一版：命令列工具）
 
@@ -1371,6 +1383,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 不需要 RAG
 - 成本控制是重要原則
 - 內容進入 `/Inbox` 後自動歸檔：Muse 投遞寫入成功後立即回覆，歸檔在背景執行；直接寫入 `/Inbox` 的檔案由 Backend 監看偵測；組圖未到齊時等待（2026-12-27）
+- 正式環境的歸檔改由 Google Cloud Tasks 觸發，在完整模式後端的請求內做完；不新增服務、不用排程，設定佇列後關閉背景歸檔與監看（2026-12-29）
 - 組圖依同一日期、擁有者、`visibility` 與 `group.slug` 合併為一篇貼文；每一個 `order` 到齊才歸檔，未到齊留在 `/Inbox`（2026-12-25）
 - 閱讀器 UI 必須具備良好響應式版面：手機為主要畫面，平板直向與桌面也必須正確顯示；版面依視窗寬度與 Material 3 斷點切換（2026-12-25）
 - 本機密鑰只存在本機檢出：`backend/.env` 與 `backend/.onedrive-token.json` 不可提交或推送；Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token；需要本機值時在本機工作；`backend/.env.example` 只列出變數名稱（2026-12-25）

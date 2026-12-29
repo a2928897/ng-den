@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import io
 import json
+from collections.abc import Callable
 from urllib.parse import unquote
 
 import httpx
@@ -28,7 +29,10 @@ class FakeArchiveGraph:
         self.fail_paths: set[str] = set()
         self.modified: dict[str, str] = {}
         self.delta_status: int | None = None
+        # Called with method and path before each path request; raise to fail it.
+        self.before: Callable[[str, str], None] | None = None
         self._ids: dict[str, str] = {}
+        self._versions: dict[str, int] = {}
         self._seq = 0
         for folder in (
             ROOT,
@@ -43,7 +47,11 @@ class FakeArchiveGraph:
     def put(self, path: str, data: bytes | str) -> None:
         path = _norm(path)
         self._ensure_parents(path)
-        self.files[path] = data.encode("utf-8") if isinstance(data, str) else data
+        self._store(path, data.encode("utf-8") if isinstance(data, str) else data)
+
+    def _store(self, path: str, data: bytes) -> None:
+        self.files[path] = data
+        self._versions[path] = self._versions.get(path, 0) + 1
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
@@ -88,6 +96,9 @@ class FakeArchiveGraph:
         if path is None:
             return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
 
+        if self.before is not None:
+            self.before(method, path)
+
         if path in self.fail_paths and method in {"PUT", "POST"}:
             return httpx.Response(500, json={"error": {"code": "generalException"}})
 
@@ -112,7 +123,10 @@ class FakeArchiveGraph:
                 parent = path.rsplit("/", 1)[0] or "/"
                 if parent not in self.folders:
                     return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
-                self.files[path] = request.content
+                expected = request.headers.get("if-match")
+                if expected and (path not in self.files or expected != self._item(path, folder=False)["eTag"]):
+                    return httpx.Response(412, json={"error": {"code": "preconditionFailed"}})
+                self._store(path, request.content)
                 return httpx.Response(200, json=self._item(path, folder=False))
             if path not in self.files:
                 return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
@@ -152,7 +166,7 @@ class FakeArchiveGraph:
         payload = {
             "id": item_id,
             "name": path.rsplit("/", 1)[-1],
-            "eTag": f'"etag-{item_id}"',
+            "eTag": f'"etag-{item_id}-{self._versions.get(path, 0)}"',
             "size": 0 if folder else len(self.files.get(path, b"")),
             "lastModifiedDateTime": self.modified.get(path, "2026-12-01T00:00:00Z"),
         }
@@ -748,3 +762,116 @@ async def test_group_catalog_failure_leaves_inbox_copies(settings, token_store):
     assert result.errors
     assert f"{ROOT}/Inbox/2026-12-24/{first}.png" in graph.files
     assert f"{ROOT}/Inbox/2026-12-24/{second}.png" in graph.files
+
+
+def _put_article(graph: FakeArchiveGraph, day: str, slug: str, body: str) -> str:
+    name = f"muse--owner--private--{slug}"
+    graph.put(f"{ROOT}/Inbox/{day}/{name}.md", body)
+    graph.put(f"{ROOT}/Inbox/{day}/{name}.meta.json", _sidecar(title=slug))
+    return f"{ROOT}/Inbox/{day}/{name}.md"
+
+
+async def test_network_error_in_one_group_leaves_the_others_archived(settings, token_store):
+    graph = FakeArchiveGraph()
+    broken = [
+        _put_grouped_image(graph, day="2026-12-27", slug=f"broken-{n}", order=n, group_slug="broken")
+        for n in (1, 2)
+    ]
+    for n in (1, 2):
+        _put_grouped_image(graph, day="2026-12-27", slug=f"fine-{n}", order=n, group_slug="fine", color=(n, 9, 9))
+    failed_once: list[str] = []
+
+    def drop_first_original(method: str, path: str) -> None:
+        if method == "PUT" and path.endswith("/original.png") and not failed_once:
+            failed_once.append(path)
+            raise httpx.ReadTimeout("https://download.example/secret-link")
+
+    graph.before = drop_first_original
+    first = await _job(settings, token_store, graph).run()
+
+    assert [item["inboxPath"].rsplit("--", 1)[1] for item in first.archived] == ["fine-1.png"]
+    assert {error["path"] for error in first.errors} == {
+        f"{ROOT}/Inbox/2026-12-27/{name}.png" for name in broken
+    }
+    assert all(error["retryable"] for error in first.errors)
+    assert "secret-link" not in json.dumps(first.to_dict())
+    assert first.needs_retry
+    assert f"{ROOT}/System/archive.lock" not in graph.files
+
+    second = await _job(settings, token_store, graph).run()
+    assert second.errors == [] and not second.needs_retry
+    catalog = json.loads(graph.files[f"{ROOT}/Catalog/family/images-2026.json"])
+    assert sorted(item["groupSlug"] for item in catalog["items"]) == ["broken", "fine"]
+
+
+async def test_connection_error_while_reading_inbox_only_skips_that_item(settings, token_store):
+    graph = FakeArchiveGraph()
+    unreadable = _put_article(graph, "2026-12-27", "a-unreadable", "# One\n")
+    readable = _put_article(graph, "2026-12-27", "b-readable", "# Two\n")
+
+    def refuse(method: str, path: str) -> None:
+        if path == unreadable:
+            raise httpx.ConnectError("refused")
+
+    graph.before = refuse
+    result = await _job(settings, token_store, graph).run()
+
+    assert [item["inboxPath"] for item in result.archived] == [readable]
+    assert result.errors == [{"path": unreadable, "reason": "network error: ConnectError", "retryable": True}]
+
+
+async def test_state_is_saved_after_each_post(settings, token_store, monkeypatch):
+    graph = FakeArchiveGraph()
+    _put_article(graph, "2026-12-27", "a-first", "# One\n")
+    _put_article(graph, "2026-12-27", "b-second", "# Two\n")
+    original = ArchiveJob._commit_prepared
+
+    async def die_on_second(self, prepared, state):
+        if prepared.parsed.slug == "b-second":
+            raise asyncio.CancelledError
+        return await original(self, prepared, state)
+
+    monkeypatch.setattr(ArchiveJob, "_commit_prepared", die_on_second)
+    try:
+        await _job(settings, token_store, graph).run()
+    except asyncio.CancelledError:
+        pass
+
+    state = json.loads(graph.files[f"{ROOT}/System/ingestion-state.json"])
+    assert [key.split("|")[1] for key in state["items"]] == ["muse--owner--private--a-first.md"]
+    assert f"{ROOT}/System/archive.lock" not in graph.files
+
+
+async def test_invalid_item_is_not_worth_a_retry(settings, token_store):
+    graph = FakeArchiveGraph()
+    graph.put(f"{ROOT}/Inbox/2026-12-27/muse--owner--private--bad.md", "# Bad\n")
+    graph.put(f"{ROOT}/Inbox/2026-12-27/muse--owner--private--bad.meta.json", _sidecar(tags=[]))
+    result = await _job(settings, token_store, graph).run()
+    assert result.errors and not result.needs_retry
+
+
+async def test_exhausted_budget_defers_the_rest_and_releases_the_lock(settings, token_store):
+    graph = FakeArchiveGraph()
+    waiting = _put_article(graph, "2026-12-27", "later", "# Later\n")
+    result = await ArchiveJob(_adapter(settings, token_store, graph), ROOT, budget_seconds=0).run()
+    assert result.deferred and result.needs_retry
+    assert result.archived == []
+    assert waiting in graph.files
+    assert f"{ROOT}/System/archive.lock" not in graph.files
+
+
+async def test_inbox_cleanup_survives_a_dropped_connection(settings, token_store, monkeypatch):
+    graph = FakeArchiveGraph()
+    names = [_put_grouped_image(graph, day="2026-12-27", slug=f"clean-{n}", order=n) for n in (1, 2)]
+    dropped: list[str] = []
+
+    def drop_once(method: str, path: str) -> None:
+        if method == "DELETE" and path.endswith(f"{names[1]}.png") and not dropped:
+            dropped.append(path)
+            raise httpx.RemoteProtocolError("server disconnected")
+
+    graph.before = drop_once
+    monkeypatch.setattr("ng_den.archive.INBOX_DELETE_BACKOFF_SECONDS", 0)
+    result = await _job(settings, token_store, graph).run()
+    assert dropped and result.errors == []
+    assert not any(path.startswith(f"{ROOT}/Inbox/2026-12-27/") for path in graph.files)

@@ -15,15 +15,22 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
-import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
+import httpx
 from pydantic import ConfigDict, ValidationError
 
+from ng_den.archive_lock import (
+    DEFAULT_LOCK_TTL_SECONDS,
+    DEFAULT_LOCK_WAIT_SECONDS,
+    ArchiveLease,
+    LeasedAdapter,
+)
 from ng_den.catalog_ids import record_catalog_file_ids
 from ng_den.ids import new_id
 from ng_den.tag_stats import rebuild_partition_tag_stats
@@ -36,7 +43,15 @@ from ng_den.ingest_validation import (
     validate_slug,
 )
 from ng_den.media import ImageDerivatives, build_image_derivatives
-from ng_den.onedrive import ConflictError, DriveItem, OneDriveAdapter, OneDriveError
+from ng_den.onedrive import (
+    ConflictError,
+    DriveItem,
+    OneDriveAdapter,
+    OneDriveError,
+    is_retryable_error,
+)
+
+log = logging.getLogger("ng_den.archive")
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 DATE_FOLDER_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -55,10 +70,11 @@ PREFIX_SOURCE = {
 IMAGE_EXTS = {"png", "jpg", "jpeg", "webp"}
 MEMBER_ID_RE = re.compile(r"^usr_[0-9A-HJKMNP-TV-Z]{26}$")
 STATE_PATH_SUFFIX = "/System/ingestion-state.json"
-LOCK_PATH_SUFFIX = "/System/archive.lock"
-DEFAULT_LOCK_TTL_SECONDS = 600.0
-DEFAULT_LOCK_WAIT_SECONDS = 300.0
-LOCK_POLL_SECONDS = 0.25
+INBOX_DELETE_ATTEMPTS = 3
+INBOX_DELETE_BACKOFF_SECONDS = 1.0
+
+# Anything here fails one Inbox item or group and lets the run continue.
+ITEM_ERRORS = (SubmissionError, OneDriveError, httpx.RequestError)
 
 
 class ArchiveArticleMeta(ArticleMeta):
@@ -84,7 +100,13 @@ class ArchiveResult:
     archived: list[dict[str, str]] = field(default_factory=list)
     reused: list[dict[str, str]] = field(default_factory=list)
     skipped: list[dict[str, str]] = field(default_factory=list)
-    errors: list[dict[str, str]] = field(default_factory=list)
+    errors: list[dict[str, Any]] = field(default_factory=list)
+    # The time budget ran out with Inbox items still waiting.
+    deferred: bool = False
+
+    @property
+    def needs_retry(self) -> bool:
+        return self.deferred or any(error.get("retryable") for error in self.errors)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -92,6 +114,7 @@ class ArchiveResult:
             "reused": self.reused,
             "skipped": self.skipped,
             "errors": self.errors,
+            "deferred": self.deferred,
         }
 
 
@@ -141,24 +164,37 @@ class ArchiveJob:
         min_age_seconds: float = 0,
         lock_ttl_seconds: float = DEFAULT_LOCK_TTL_SECONDS,
         lock_wait_seconds: float = DEFAULT_LOCK_WAIT_SECONDS,
+        lock_renew_seconds: float | None = None,
+        budget_seconds: float | None = None,
     ) -> None:
+        self._base_adapter = adapter
         self.adapter = adapter
         self.root = root.rstrip("/") or "/ng-den"
         self.min_age_seconds = min_age_seconds
         self.lock_ttl_seconds = lock_ttl_seconds
         self.lock_wait_seconds = lock_wait_seconds
+        self.lock_renew_seconds = lock_renew_seconds
+        self.budget_seconds = budget_seconds
+        self._deadline: float | None = None
+        self._state_etag: str | None = None
         self._drive_id: str | None = None
         self._members_by_handle: dict[str, str] | None = None
         self._article_hash_index: dict[str, str] | None = None
 
     async def run(self) -> ArchiveResult:
         result = ArchiveResult()
+        if self.budget_seconds is not None:
+            self._deadline = time.monotonic() + self.budget_seconds
+        self.adapter = self._base_adapter
         await self._ensure_roots()
-        owner = await self._acquire_archive_lock()
+        lease = ArchiveLease(self._base_adapter, self.root, self.lock_ttl_seconds)
+        await lease.acquire(self.lock_wait_seconds)
+        self.adapter = LeasedAdapter(self._base_adapter, lease)
         try:
+            lease.start_renewal(self.lock_renew_seconds)
             # Reload after the cross-process lock so a writer that just
             # finished is visible before this run assigns Content IDs.
-            state, state_etag = await self._load_state()
+            state, self._state_etag = await self._load_state()
             inbox = f"{self.root}/Inbox"
             try:
                 children = await self.adapter.list_children(inbox)
@@ -170,12 +206,22 @@ class ArchiveJob:
             for child in sorted(children, key=lambda item: item.name):
                 if not child.is_folder or not DATE_FOLDER_RE.match(child.name):
                     continue
-                await self._archive_day(child.name, state, result)
+                try:
+                    await self._archive_day(child.name, state, result)
+                except ITEM_ERRORS as exc:
+                    self._record_error(state, result, f"{inbox}/{child.name}", exc)
+                if result.deferred:
+                    break
 
-            await self._save_state(state, state_etag)
+            await self._save_state(state)
             return result
         finally:
-            await self._release_archive_lock(owner)
+            await lease.release()
+
+    def _out_of_time(self, result: ArchiveResult) -> bool:
+        if self._deadline is not None and time.monotonic() >= self._deadline:
+            result.deferred = True
+        return result.deferred
 
     async def _archive_day(self, day: str, state: dict[str, Any], result: ArchiveResult) -> None:
         folder = f"{self.root}/Inbox/{day}"
@@ -187,7 +233,7 @@ class ArchiveJob:
             if item.name.endswith(".meta.json"):
                 sidecars[item.name[: -len(".meta.json")]] = item
             else:
-                parsed = _parse_filename(item.name)
+                parsed = parse_inbox_filename(item.name)
                 if parsed is None:
                     result.skipped.append({"path": f"{folder}/{item.name}", "reason": "unrecognized filename"})
                     continue
@@ -195,21 +241,20 @@ class ArchiveJob:
 
         groups: dict[tuple[str, str, str, str], list[_PreparedPair]] = {}
         for basename, body in sorted(bodies.items()):
+            if self._out_of_time(result):
+                return
             sidecar = sidecars.pop(basename, None)
             inbox_path = f"{folder}/{body.name}"
             if sidecar is None:
-                await self._record_error(state, result, inbox_path, "missing sidecar")
+                self._record_error(state, result, inbox_path, SubmissionError("missing sidecar"))
                 continue
             if self._too_fresh(body) or self._too_fresh(sidecar):
                 result.skipped.append({"path": inbox_path, "reason": "upload still settling"})
                 continue
             try:
                 prepared = await self._prepare_pair(day, folder, body, sidecar, by_name)
-            except SubmissionError as exc:
-                await self._record_error(state, result, inbox_path, exc.message)
-                continue
-            except OneDriveError as exc:
-                await self._record_error(state, result, inbox_path, exc.message)
+            except ITEM_ERRORS as exc:
+                self._record_error(state, result, inbox_path, exc)
                 continue
             group = prepared.group
             if group is not None:
@@ -218,14 +263,12 @@ class ArchiveJob:
                 continue
             try:
                 outcome = await self._commit_prepared(prepared, state)
-            except SubmissionError as exc:
-                await self._record_error(state, result, inbox_path, exc.message)
-                continue
-            except OneDriveError as exc:
-                await self._record_error(state, result, inbox_path, exc.message)
-                continue
-            bucket = result.reused if outcome["reused"] else result.archived
-            bucket.append(outcome)
+            except ITEM_ERRORS as exc:
+                self._record_error(state, result, inbox_path, exc)
+            else:
+                bucket = result.reused if outcome["reused"] else result.archived
+                bucket.append(outcome)
+            await self._checkpoint_state(state)
 
         for key in sorted(groups):
             members = groups[key]
@@ -233,22 +276,21 @@ class ArchiveJob:
                 for member in members:
                     result.skipped.append({"path": member.body_path, "reason": "incomplete image group"})
                 continue
+            if self._out_of_time(result):
+                return
             try:
                 outcome = await self._archive_group(members, state)
-            except SubmissionError as exc:
+            except ITEM_ERRORS as exc:
                 for member in members:
-                    await self._record_error(state, result, member.body_path, exc.message)
-                continue
-            except OneDriveError as exc:
-                for member in members:
-                    await self._record_error(state, result, member.body_path, exc.message)
-                continue
-            bucket = result.reused if outcome["reused"] else result.archived
-            bucket.append(outcome)
+                    self._record_error(state, result, member.body_path, exc)
+            else:
+                bucket = result.reused if outcome["reused"] else result.archived
+                bucket.append(outcome)
+            await self._checkpoint_state(state)
 
         for basename, sidecar in sorted(sidecars.items()):
             path = f"{folder}/{sidecar.name}"
-            await self._record_error(state, result, path, "sidecar has no matching body")
+            self._record_error(state, result, path, SubmissionError("sidecar has no matching body"))
 
     async def _prepare_pair(
         self,
@@ -258,7 +300,7 @@ class ArchiveJob:
         sidecar: DriveItem,
         listed: dict[str, DriveItem],
     ) -> _PreparedPair:
-        parsed = _parse_filename(body.name)
+        parsed = parse_inbox_filename(body.name)
         if parsed is None:
             raise SubmissionError("filename does not match the Inbox naming rule")
         validate_slug(parsed.slug)
@@ -302,7 +344,9 @@ class ArchiveJob:
         if kind == "article":
             article_text = validate_article_body(body_bytes).decode("utf-8")
         else:
-            derivatives = build_image_derivatives(body_bytes)
+            # Off the event loop: readers share this process, and the lock
+            # renewal must keep running during a large image.
+            derivatives = await asyncio.to_thread(build_image_derivatives, body_bytes)
 
         return _PreparedPair(
             day=day,
@@ -785,26 +829,38 @@ class ArchiveJob:
     async def _download_stable(self, path: str, listed: DriveItem | None) -> bytes:
         data = await self.adapter.download_bytes(path)
         if listed is not None and listed.size is not None and listed.size != len(data):
-            raise SubmissionError("file size changed during archive; retry later")
+            raise OneDriveError(409, "file size changed during archive; retry later")
         return data
 
     async def _delete_inbox(self, body_path: str, meta_path: str) -> None:
         for path in (body_path, meta_path):
+            await self._delete_inbox_file(path)
+
+    async def _delete_inbox_file(self, path: str) -> None:
+        # Retried here because a half-cleaned group looks incomplete to every
+        # later run and would stay in Inbox.
+        for attempt in range(1, INBOX_DELETE_ATTEMPTS + 1):
             try:
                 await self.adapter.delete_item(path)
-            except OneDriveError as exc:
-                if exc.status_code != 404:
+                return
+            except (OneDriveError, httpx.RequestError) as exc:
+                if isinstance(exc, OneDriveError) and exc.status_code == 404:
+                    return
+                if attempt == INBOX_DELETE_ATTEMPTS or not is_retryable_error(exc):
                     raise
+                await asyncio.sleep(INBOX_DELETE_BACKOFF_SECONDS * attempt)
 
-    async def _record_error(
-        self, state: dict[str, Any], result: ArchiveResult, path: str, reason: str
+    def _record_error(
+        self, state: dict[str, Any], result: ArchiveResult, path: str, exc: Exception
     ) -> None:
+        # httpx messages can carry a pre-authenticated download URL.
+        reason = getattr(exc, "message", None) or f"network error: {type(exc).__name__}"
         entry = {
             "inboxPath": path,
             "reason": reason,
             "at": datetime.now(TAIPEI_TZ).isoformat(),
         }
-        result.errors.append({"path": path, "reason": reason})
+        result.errors.append({"path": path, "reason": reason, "retryable": is_retryable_error(exc)})
         errors = [err for err in state.get("errors", []) if err.get("inboxPath") != path]
         errors.append(entry)
         state["errors"] = errors
@@ -812,52 +868,6 @@ class ArchiveJob:
     async def _ensure_roots(self) -> None:
         for name in ("Content", "Catalog", "System"):
             await self.adapter.ensure_folder(f"{self.root}/{name}")
-
-    async def _acquire_archive_lock(self) -> str:
-        path = f"{self.root}{LOCK_PATH_SUFFIX}"
-        owner = secrets.token_hex(16)
-        deadline = time.monotonic() + max(self.lock_wait_seconds, 0)
-        while True:
-            now = datetime.now(timezone.utc)
-            payload = {
-                "schemaVersion": 1,
-                "owner": owner,
-                "acquiredAt": now.isoformat(),
-                "expiresAt": (now + timedelta(seconds=max(self.lock_ttl_seconds, 1))).isoformat(),
-            }
-            body = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-            try:
-                await self.adapter.upload_new_file(path, body.encode("utf-8"), "application/json; charset=utf-8")
-                stored, _ = await self._load_json(path, default=None)
-                if isinstance(stored, dict) and stored.get("owner") == owner:
-                    return owner
-            except OneDriveError as exc:
-                if exc.status_code != 409 and exc.code != "nameAlreadyExists":
-                    raise
-                existing, _ = await self._load_json(path, default=None)
-                if _lock_expired(existing, self.lock_ttl_seconds):
-                    try:
-                        await self.adapter.delete_item(path)
-                    except OneDriveError as delete_exc:
-                        if delete_exc.status_code != 404:
-                            raise
-                    continue
-            if time.monotonic() >= deadline:
-                raise OneDriveError(423, "archive lock is held by another writer")
-            await asyncio.sleep(LOCK_POLL_SECONDS)
-
-    async def _release_archive_lock(self, owner: str) -> None:
-        path = f"{self.root}{LOCK_PATH_SUFFIX}"
-        try:
-            stored, _ = await self._load_json(path, default=None)
-        except (OneDriveError, SubmissionError):
-            return
-        if isinstance(stored, dict) and stored.get("owner") == owner:
-            try:
-                await self.adapter.delete_item(path)
-            except OneDriveError as exc:
-                if exc.status_code != 404:
-                    raise
 
     async def _reuse_archived_group(self, members: list[_PreparedPair]) -> str | None:
         cover = members[0]
@@ -966,10 +976,17 @@ class ArchiveJob:
         data.setdefault("errors", [])
         return data, etag
 
-    async def _save_state(self, state: dict[str, Any], etag: str | None) -> None:
+    async def _save_state(self, state: dict[str, Any]) -> None:
         path = f"{self.root}{STATE_PATH_SUFFIX}"
-        await self.adapter.ensure_folder(f"{self.root}/System")
-        await self._put_json(path, state, if_match=etag)
+        item = await self._put_json(path, state, if_match=self._state_etag)
+        self._state_etag = item.e_tag
+
+    async def _checkpoint_state(self, state: dict[str, Any]) -> None:
+        """Save progress after one post, so a run cut off later keeps it."""
+        try:
+            await self._save_state(state)
+        except (OneDriveError, httpx.RequestError) as exc:
+            log.warning("ingestion state was not saved after a post: %s", type(exc).__name__)
 
     async def _load_catalog_file(self, path: str) -> tuple[int, list[dict[str, Any]], str | None]:
         data, etag = await self._load_json(path, default=None)
@@ -1017,7 +1034,7 @@ class ArchiveJob:
             raise
 
 
-def _parse_filename(name: str) -> _ParsedName | None:
+def parse_inbox_filename(name: str) -> _ParsedName | None:
     match = FILENAME_RE.match(name)
     if match is None:
         return None
@@ -1315,32 +1332,6 @@ def _article_body_path(root: str, item: dict[str, Any], content_id: str) -> str 
 
 def _image_content_type(ext: str) -> str:
     return {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[ext]
-
-
-def _lock_expired(payload: Any, ttl_seconds: float) -> bool:
-    if not isinstance(payload, dict):
-        return True
-    expires = payload.get("expiresAt")
-    if isinstance(expires, str):
-        try:
-            expires_at = datetime.fromisoformat(expires.replace("Z", "+00:00"))
-        except ValueError:
-            expires_at = None
-        else:
-            if expires_at.tzinfo is None:
-                expires_at = expires_at.replace(tzinfo=timezone.utc)
-            return datetime.now(timezone.utc) >= expires_at.astimezone(timezone.utc)
-    acquired = payload.get("acquiredAt")
-    if isinstance(acquired, str):
-        try:
-            acquired_at = datetime.fromisoformat(acquired.replace("Z", "+00:00"))
-        except ValueError:
-            return True
-        if acquired_at.tzinfo is None:
-            acquired_at = acquired_at.replace(tzinfo=timezone.utc)
-        age = (datetime.now(timezone.utc) - acquired_at.astimezone(timezone.utc)).total_seconds()
-        return age >= max(ttl_seconds, 1)
-    return True
 
 
 def _item_group_slug(item: dict[str, Any]) -> str | None:
