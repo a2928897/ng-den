@@ -13,6 +13,16 @@ img {
   object-fit: cover;
 }
 
+.contain {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100%;
+  border-radius: 0;
+}
+
+.contain img {
+  object-fit: contain;
+}
+
 .fallback {
   margin: 0;
   padding: 16px;

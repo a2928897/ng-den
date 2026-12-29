@@ -15,15 +15,26 @@
         >
           @for (slide of slides(); track slideKey(slide)) {
             <div class="slide">
-              <app-protected-image
-                [contentId]="slide.contentId"
-                variant="display"
-                [order]="slide.order"
-                [alt]="slide.catalog.alt || slide.catalog.title"
-                [width]="slide.catalog.width"
-                [height]="slide.catalog.height"
-                [dominantColor]="slide.catalog.dominantColor || '#242b36'"
-              />
+              <button
+                #opener
+                type="button"
+                class="open"
+                [class.quiet]="usingPointer()"
+                aria-haspopup="dialog"
+                [attr.aria-label]="'全螢幕檢視：' + (slide.catalog.alt || slide.catalog.title)"
+                [attr.tabindex]="$index === index() ? null : -1"
+                (appTap)="openFullscreen()"
+              >
+                <app-protected-image
+                  [contentId]="slide.contentId"
+                  variant="display"
+                  [order]="slide.order"
+                  [alt]="slide.catalog.alt || slide.catalog.title"
+                  [width]="slide.catalog.width"
+                  [height]="slide.catalog.height"
+                  [dominantColor]="slide.catalog.dominantColor || '#242b36'"
+                />
+              </button>
             </div>
           }
         </div>
@@ -60,5 +71,14 @@
         <app-interaction-panel targetType="image" [targetId]="current.catalog.id" />
       </div>
     </div>
+    @if (fullscreen()) {
+      <app-image-fullscreen
+        [slides]="slides()"
+        [quietFocus]="usingPointer()"
+        [index]="index()"
+        (indexChange)="select($event)"
+        (closed)="closeFullscreen()"
+      />
+    }
   }
 </section>

@@ -1,0 +1,38 @@
+<dialog
+  #dialog
+  aria-label="全螢幕圖片"
+  [class.quiet]="quietFocus()"
+  (cancel)="onCancel($event)"
+  (close)="closed.emit()"
+>
+  <button type="button" class="close" (click)="closed.emit()">關閉全螢幕</button>
+  <div
+    #track
+    class="track"
+    tabindex="0"
+    role="region"
+    aria-roledescription="carousel"
+    [attr.aria-label]="slides().length > 1 ? '全螢幕組圖' : '全螢幕圖片'"
+    (scroll)="onScroll()"
+    (pointerdown)="onUserScroll()"
+    (wheel)="onUserScroll()"
+    (appTap)="closed.emit()"
+  >
+    @for (slide of slides(); track slideKey(slide)) {
+      <div class="slide">
+        <app-protected-image
+          [contentId]="slide.contentId"
+          variant="display"
+          fit="contain"
+          [order]="slide.order"
+          [alt]="slide.catalog.alt || slide.catalog.title"
+          [width]="slide.catalog.width"
+          [height]="slide.catalog.height"
+        />
+      </div>
+    }
+  </div>
+  @if (slides().length > 1) {
+    <p class="counter" aria-live="polite">{{ index() + 1 }} / {{ slides().length }}</p>
+  }
+</dialog>
