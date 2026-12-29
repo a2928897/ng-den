@@ -48,6 +48,19 @@ class NotAuthorizedError(OneDriveError):
     """No refresh token has been stored yet (owner has not logged in)."""
 
 
+# Repeating the same request cannot fix these.
+_PERMANENT_STATUSES = frozenset({400, 403, 405, 406, 411, 413, 414, 415, 416, 422, 507})
+
+
+def is_retryable_error(exc: Exception) -> bool:
+    """True when the same Graph call may succeed later without any change."""
+    if isinstance(exc, NotAuthorizedError):
+        return False
+    if isinstance(exc, OneDriveError):
+        return exc.status_code not in _PERMANENT_STATUSES
+    return isinstance(exc, httpx.RequestError)
+
+
 @dataclass(frozen=True)
 class DriveItem:
     id: str

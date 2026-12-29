@@ -15,15 +15,22 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
-import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
+import httpx
 from pydantic import ConfigDict, ValidationError
 
+from ng_den.archive_lock import (
+    DEFAULT_LOCK_TTL_SECONDS,
+    DEFAULT_LOCK_WAIT_SECONDS,
+    ArchiveLease,
+    LeasedAdapter,
+)
 from ng_den.catalog_ids import record_catalog_file_ids
 from ng_den.ids import new_id
 from ng_den.tag_stats import rebuild_partition_tag_stats
@@ -36,7 +43,15 @@ from ng_den.ingest_validation import (
     validate_slug,
 )
 from ng_den.media import ImageDerivatives, build_image_derivatives
-from ng_den.onedrive import ConflictError, DriveItem, OneDriveAdapter, OneDriveError
+from ng_den.onedrive import (
+    ConflictError,
+    DriveItem,
+    OneDriveAdapter,
+    OneDriveError,
+    is_retryable_error,
+)
+
+log = logging.getLogger("ng_den.archive")
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 DATE_FOLDER_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -55,10 +70,11 @@ PREFIX_SOURCE = {
 IMAGE_EXTS = {"png", "jpg", "jpeg", "webp"}
 MEMBER_ID_RE = re.compile(r"^usr_[0-9A-HJKMNP-TV-Z]{26}$")
 STATE_PATH_SUFFIX = "/System/ingestion-state.json"
-LOCK_PATH_SUFFIX = "/System/archive.lock"
-DEFAULT_LOCK_TTL_SECONDS = 600.0
-DEFAULT_LOCK_WAIT_SECONDS = 300.0
-LOCK_POLL_SECONDS = 0.25
+INBOX_DELETE_ATTEMPTS = 3
+INBOX_DELETE_BACKOFF_SECONDS = 1.0
+
+# Anything here fails one Inbox item or group and lets the run continue.
+ITEM_ERRORS = (SubmissionError, OneDriveError, httpx.RequestError)
 
 
 class ArchiveArticleMeta(ArticleMeta):
@@ -84,7 +100,13 @@ class ArchiveResult:
     archived: list[dict[str, str]] = field(default_factory=list)
     reused: list[dict[str, str]] = field(default_factory=list)
     skipped: list[dict[str, str]] = field(default_factory=list)
-    errors: list[dict[str, str]] = field(default_factory=list)
+    errors: list[dict[str, Any]] = field(default_factory=list)
+    # The time budget ran out with Inbox items still waiting.
+    deferred: bool = False
+
+    @property
+    def needs_retry(self) -> bool:
+        return self.deferred or any(error.get("retryable") for error in self.errors)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -92,6 +114,7 @@ class ArchiveResult:
             "reused": self.reused,
             "skipped": self.skipped,
             "errors": self.errors,
+            "deferred": self.deferred,
         }
 
 
@@ -141,24 +164,37 @@ class ArchiveJob:
         min_age_seconds: float = 0,
         lock_ttl_seconds: float = DEFAULT_LOCK_TTL_SECONDS,
         lock_wait_seconds: float = DEFAULT_LOCK_WAIT_SECONDS,
+        lock_renew_seconds: float | None = None,
+        budget_seconds: float | None = None,
     ) -> None:
+        self._base_adapter = adapter
         self.adapter = adapter
         self.root = root.rstrip("/") or "/ng-den"
         self.min_age_seconds = min_age_seconds
         self.lock_ttl_seconds = lock_ttl_seconds
         self.lock_wait_seconds = lock_wait_seconds
+        self.lock_renew_seconds = lock_renew_seconds
+        self.budget_seconds = budget_seconds
+        self._deadline: float | None = None
+        self._state_etag: str | None = None
         self._drive_id: str | None = None
         self._members_by_handle: dict[str, str] | None = None
-        self._article_hash_index: dict[str, str] | None = None
+        self._article_files_by_size: dict[int | None, list[str]] | None = None
 
     async def run(self) -> ArchiveResult:
         result = ArchiveResult()
+        if self.budget_seconds is not None:
+            self._deadline = time.monotonic() + self.budget_seconds
+        self.adapter = self._base_adapter
         await self._ensure_roots()
-        owner = await self._acquire_archive_lock()
+        lease = ArchiveLease(self._base_adapter, self.root, self.lock_ttl_seconds)
+        await lease.acquire(self.lock_wait_seconds)
+        self.adapter = LeasedAdapter(self._base_adapter, lease)
         try:
+            lease.start_renewal(self.lock_renew_seconds)
             # Reload after the cross-process lock so a writer that just
             # finished is visible before this run assigns Content IDs.
-            state, state_etag = await self._load_state()
+            state, self._state_etag = await self._load_state()
             inbox = f"{self.root}/Inbox"
             try:
                 children = await self.adapter.list_children(inbox)
@@ -170,12 +206,22 @@ class ArchiveJob:
             for child in sorted(children, key=lambda item: item.name):
                 if not child.is_folder or not DATE_FOLDER_RE.match(child.name):
                     continue
-                await self._archive_day(child.name, state, result)
+                try:
+                    await self._archive_day(child.name, state, result)
+                except ITEM_ERRORS as exc:
+                    self._record_error(state, result, f"{inbox}/{child.name}", exc)
+                if result.deferred:
+                    break
 
-            await self._save_state(state, state_etag)
+            await self._save_state(state)
             return result
         finally:
-            await self._release_archive_lock(owner)
+            await lease.release()
+
+    def _out_of_time(self, result: ArchiveResult) -> bool:
+        if self._deadline is not None and time.monotonic() >= self._deadline:
+            result.deferred = True
+        return result.deferred
 
     async def _archive_day(self, day: str, state: dict[str, Any], result: ArchiveResult) -> None:
         folder = f"{self.root}/Inbox/{day}"
@@ -187,7 +233,7 @@ class ArchiveJob:
             if item.name.endswith(".meta.json"):
                 sidecars[item.name[: -len(".meta.json")]] = item
             else:
-                parsed = _parse_filename(item.name)
+                parsed = parse_inbox_filename(item.name)
                 if parsed is None:
                     result.skipped.append({"path": f"{folder}/{item.name}", "reason": "unrecognized filename"})
                     continue
@@ -195,21 +241,20 @@ class ArchiveJob:
 
         groups: dict[tuple[str, str, str, str], list[_PreparedPair]] = {}
         for basename, body in sorted(bodies.items()):
+            if self._out_of_time(result):
+                return
             sidecar = sidecars.pop(basename, None)
             inbox_path = f"{folder}/{body.name}"
             if sidecar is None:
-                await self._record_error(state, result, inbox_path, "missing sidecar")
+                self._record_error(state, result, inbox_path, SubmissionError("missing sidecar"))
                 continue
             if self._too_fresh(body) or self._too_fresh(sidecar):
                 result.skipped.append({"path": inbox_path, "reason": "upload still settling"})
                 continue
             try:
                 prepared = await self._prepare_pair(day, folder, body, sidecar, by_name)
-            except SubmissionError as exc:
-                await self._record_error(state, result, inbox_path, exc.message)
-                continue
-            except OneDriveError as exc:
-                await self._record_error(state, result, inbox_path, exc.message)
+            except ITEM_ERRORS as exc:
+                self._record_error(state, result, inbox_path, exc)
                 continue
             group = prepared.group
             if group is not None:
@@ -218,14 +263,12 @@ class ArchiveJob:
                 continue
             try:
                 outcome = await self._commit_prepared(prepared, state)
-            except SubmissionError as exc:
-                await self._record_error(state, result, inbox_path, exc.message)
-                continue
-            except OneDriveError as exc:
-                await self._record_error(state, result, inbox_path, exc.message)
-                continue
-            bucket = result.reused if outcome["reused"] else result.archived
-            bucket.append(outcome)
+            except ITEM_ERRORS as exc:
+                self._record_error(state, result, inbox_path, exc)
+            else:
+                bucket = result.reused if outcome["reused"] else result.archived
+                bucket.append(outcome)
+            await self._checkpoint_state(state)
 
         for key in sorted(groups):
             members = groups[key]
@@ -233,22 +276,21 @@ class ArchiveJob:
                 for member in members:
                     result.skipped.append({"path": member.body_path, "reason": "incomplete image group"})
                 continue
+            if self._out_of_time(result):
+                return
             try:
                 outcome = await self._archive_group(members, state)
-            except SubmissionError as exc:
+            except ITEM_ERRORS as exc:
                 for member in members:
-                    await self._record_error(state, result, member.body_path, exc.message)
-                continue
-            except OneDriveError as exc:
-                for member in members:
-                    await self._record_error(state, result, member.body_path, exc.message)
-                continue
-            bucket = result.reused if outcome["reused"] else result.archived
-            bucket.append(outcome)
+                    self._record_error(state, result, member.body_path, exc)
+            else:
+                bucket = result.reused if outcome["reused"] else result.archived
+                bucket.append(outcome)
+            await self._checkpoint_state(state)
 
         for basename, sidecar in sorted(sidecars.items()):
             path = f"{folder}/{sidecar.name}"
-            await self._record_error(state, result, path, "sidecar has no matching body")
+            self._record_error(state, result, path, SubmissionError("sidecar has no matching body"))
 
     async def _prepare_pair(
         self,
@@ -258,7 +300,7 @@ class ArchiveJob:
         sidecar: DriveItem,
         listed: dict[str, DriveItem],
     ) -> _PreparedPair:
-        parsed = _parse_filename(body.name)
+        parsed = parse_inbox_filename(body.name)
         if parsed is None:
             raise SubmissionError("filename does not match the Inbox naming rule")
         validate_slug(parsed.slug)
@@ -302,7 +344,9 @@ class ArchiveJob:
         if kind == "article":
             article_text = validate_article_body(body_bytes).decode("utf-8")
         else:
-            derivatives = build_image_derivatives(body_bytes)
+            # Off the event loop: readers share this process, and the lock
+            # renewal must keep running during a large image.
+            derivatives = await asyncio.to_thread(build_image_derivatives, body_bytes)
 
         return _PreparedPair(
             day=day,
@@ -324,13 +368,19 @@ class ArchiveJob:
         )
 
     async def _commit_prepared(self, prepared: _PreparedPair, state: dict[str, Any]) -> dict[str, Any]:
-        existing_id = await self._reuse_content_id(prepared.kind, prepared.key, prepared.body_hash, state)
-        if existing_id is None and prepared.kind == "image":
-            existing_id = await self._reuse_archived_image(prepared)
+        existing_id = _recorded_content_id([prepared], state)
+        if existing_id is None:
+            existing_id = (
+                await self._reuse_archived_article(prepared, state)
+                if prepared.kind == "article"
+                else await self._reuse_archived_image(prepared)
+            )
         content_id = existing_id or new_id("art" if prepared.kind == "article" else "img")
         reused = existing_id is not None
         now = datetime.now(TAIPEI_TZ).isoformat()
         revision = _revision_for(state, prepared.key, content_id)
+        if not reused:
+            await self._reserve_content_id([prepared], content_id, now, state)
 
         if prepared.kind == "article":
             assert prepared.article_text is not None
@@ -382,9 +432,7 @@ class ArchiveJob:
                 storage,
             )
 
-        # Record the Content ID before the catalog write so a retry reuses it
-        # instead of creating a second formal item. Inbox copies stay until
-        # the catalog update below succeeds.
+        # Inbox copies stay until the catalog update below succeeds.
         _record_item(state, prepared, content_id, now, revision)
         await self._upsert_catalog(
             prepared.kind, prepared.visibility, prepared.owner_id, prepared.created_at.year, catalog_item
@@ -402,7 +450,7 @@ class ArchiveJob:
     async def _archive_group(self, members: list[_PreparedPair], state: dict[str, Any]) -> dict[str, Any]:
         ordered = sorted(members, key=lambda member: member.group.order if member.group else 0)
         cover = ordered[0]
-        existing_id = _reuse_group_content_id(ordered, state)
+        existing_id = _recorded_content_id(ordered, state)
         if existing_id is None:
             existing_id = await self._reuse_archived_group(ordered)
         content_id = existing_id or new_id("img")
@@ -411,6 +459,8 @@ class ArchiveJob:
         revision = 1
         for member in ordered:
             revision = max(revision, _revision_for(state, member.key, content_id))
+        if not reused:
+            await self._reserve_content_id(ordered, content_id, now, state)
 
         storage = await self._write_group(content_id, ordered, revision, now)
         catalog_item = _group_catalog_item(content_id, ordered, now, revision, storage)
@@ -643,84 +693,91 @@ class ArchiveJob:
         manifest_item = await self._put_json(path, manifest, if_match=etag)
         await record_catalog_file_ids(self.adapter, self.root, {path: manifest_item})
 
-    async def _reuse_content_id(
-        self, kind: str, key: str, body_hash: str, state: dict[str, Any]
-    ) -> str | None:
-        recorded = state.get("items", {}).get(key)
-        if isinstance(recorded, dict) and isinstance(recorded.get("contentId"), str):
-            return recorded["contentId"]
-        if kind != "article":
-            return None
-        index = await self._article_hashes()
-        return index.get(body_hash)
+    async def _reserve_content_id(
+        self, members: list[_PreparedPair], content_id: str, now: str, state: dict[str, Any]
+    ) -> None:
+        """Save a new Content ID before writing anything under it.
 
-    async def _article_hashes(self) -> dict[str, str]:
-        if self._article_hash_index is not None:
-            return self._article_hash_index
-        index: dict[str, str] = {}
-        for catalog_root in await self._catalog_roots():
+        A run that dies during Content or before Catalog then retries with the
+        same ID, so it neither duplicates the post nor leaves an orphan folder.
+        """
+        for member in members:
+            state.setdefault("items", {})[member.key] = {
+                "contentId": content_id,
+                "inboxPath": member.body_path,
+                "startedAt": now,
+                "revision": 1,
+                "bodySha256": member.body_hash,
+            }
+        await self._save_state(state)
+
+    async def _reuse_archived_article(self, prepared: _PreparedPair, state: dict[str, Any]) -> str | None:
+        """Find the same article body under another filename."""
+        for record in state.get("items", {}).values():
+            content_id = record.get("contentId") if isinstance(record, dict) else None
+            if (
+                isinstance(content_id, str)
+                and content_id.startswith("art_")
+                and record.get("bodySha256") == prepared.body_hash
+            ):
+                return content_id
+
+        # Content that state does not know about. Folder listings give the
+        # size, so only a file of exactly this length is worth downloading.
+        assert prepared.article_text is not None
+        body = prepared.article_text.encode("utf-8")
+        files = await self._article_files()
+        matches: list[str] = []
+        for path in files.get(len(body), []) + files.get(None, []):
             try:
-                children = await self.adapter.list_children(catalog_root)
+                archived = await self.adapter.download_bytes(path)
             except OneDriveError as exc:
                 if exc.status_code == 404:
                     continue
                 raise
-            for child in children:
-                if child.is_folder or not child.name.startswith("articles-") or not child.name.endswith(".json"):
-                    continue
-                _, items, _ = await self._load_catalog_file(f"{catalog_root}/{child.name}")
-                for item in items:
-                    content_id = item.get("id")
-                    if not isinstance(content_id, str):
-                        continue
-                    body_path = _article_body_path(self.root, item, content_id)
-                    if body_path is None:
-                        continue
-                    try:
-                        body = await self.adapter.download_bytes(body_path)
-                    except OneDriveError:
-                        continue
-                    index[hashlib.sha256(body).hexdigest()] = content_id
-        await self._index_content_articles(index)
-        self._article_hash_index = index
-        return index
+            if archived == body:
+                matches.append(path.rsplit("/", 1)[-1].removesuffix(".md"))
+        if len(matches) > 1:
+            listed = await self._cataloged_article_ids()
+            matches.sort(key=lambda content_id: content_id not in listed)
+        return matches[0] if matches else None
 
-    async def _index_content_articles(self, index: dict[str, str]) -> None:
-        """Reuse Content IDs already written under /Content, even if state is empty."""
-        roots = [f"{self.root}/Content/Family/Articles"]
-        private = f"{self.root}/Content/Private"
-        try:
-            members = await self.adapter.list_children(private)
-        except OneDriveError as exc:
-            if exc.status_code != 404:
-                raise
-            members = []
-        for member in members:
-            if member.is_folder:
-                roots.append(f"{private}/{member.name}/Articles")
-        for articles_root in roots:
-            await self._walk_article_files(articles_root, index)
+    async def _article_files(self) -> dict[int | None, list[str]]:
+        """Every archived article path by size, listed once per run."""
+        if self._article_files_by_size is None:
+            files: dict[int | None, list[str]] = {}
+            roots = [f"{self.root}/Content/Family/Articles"]
+            private = f"{self.root}/Content/Private"
+            roots += [f"{private}/{item.name}/Articles" for item in await self._children(private) if item.is_folder]
+            for articles_root in roots:
+                await self._list_article_files(articles_root, files)
+            self._article_files_by_size = files
+        return self._article_files_by_size
 
-    async def _walk_article_files(self, path: str, index: dict[str, str]) -> None:
-        try:
-            children = await self.adapter.list_children(path)
-        except OneDriveError as exc:
-            if exc.status_code == 404:
-                return
-            raise
-        for child in children:
+    async def _list_article_files(self, path: str, files: dict[int | None, list[str]]) -> None:
+        for child in await self._children(path):
             child_path = f"{path}/{child.name}"
             if child.is_folder:
-                await self._walk_article_files(child_path, index)
-                continue
-            if not child.name.startswith("art_") or not child.name.endswith(".md"):
-                continue
-            content_id = child.name[: -len(".md")]
-            try:
-                body = await self.adapter.download_bytes(child_path)
-            except OneDriveError:
-                continue
-            index.setdefault(hashlib.sha256(body).hexdigest(), content_id)
+                await self._list_article_files(child_path, files)
+            elif child.name.startswith("art_") and child.name.endswith(".md"):
+                files.setdefault(child.size, []).append(child_path)
+
+    async def _cataloged_article_ids(self) -> set[str]:
+        ids: set[str] = set()
+        for catalog_root in await self._catalog_roots():
+            for child in await self._children(catalog_root):
+                if not child.is_folder and child.name.startswith("articles-") and child.name.endswith(".json"):
+                    _, items, _ = await self._load_catalog_file(f"{catalog_root}/{child.name}")
+                    ids.update(str(item.get("id")) for item in items)
+        return ids
+
+    async def _children(self, path: str) -> list[DriveItem]:
+        try:
+            return await self.adapter.list_children(path)
+        except OneDriveError as exc:
+            if exc.status_code == 404:
+                return []
+            raise
 
     async def _catalog_roots(self) -> list[str]:
         roots = [f"{self.root}/Catalog/family"]
@@ -785,26 +842,38 @@ class ArchiveJob:
     async def _download_stable(self, path: str, listed: DriveItem | None) -> bytes:
         data = await self.adapter.download_bytes(path)
         if listed is not None and listed.size is not None and listed.size != len(data):
-            raise SubmissionError("file size changed during archive; retry later")
+            raise OneDriveError(409, "file size changed during archive; retry later")
         return data
 
     async def _delete_inbox(self, body_path: str, meta_path: str) -> None:
         for path in (body_path, meta_path):
+            await self._delete_inbox_file(path)
+
+    async def _delete_inbox_file(self, path: str) -> None:
+        # Retried here because a half-cleaned group looks incomplete to every
+        # later run and would stay in Inbox.
+        for attempt in range(1, INBOX_DELETE_ATTEMPTS + 1):
             try:
                 await self.adapter.delete_item(path)
-            except OneDriveError as exc:
-                if exc.status_code != 404:
+                return
+            except (OneDriveError, httpx.RequestError) as exc:
+                if isinstance(exc, OneDriveError) and exc.status_code == 404:
+                    return
+                if attempt == INBOX_DELETE_ATTEMPTS or not is_retryable_error(exc):
                     raise
+                await asyncio.sleep(INBOX_DELETE_BACKOFF_SECONDS * attempt)
 
-    async def _record_error(
-        self, state: dict[str, Any], result: ArchiveResult, path: str, reason: str
+    def _record_error(
+        self, state: dict[str, Any], result: ArchiveResult, path: str, exc: Exception
     ) -> None:
+        # httpx messages can carry a pre-authenticated download URL.
+        reason = getattr(exc, "message", None) or f"network error: {type(exc).__name__}"
         entry = {
             "inboxPath": path,
             "reason": reason,
             "at": datetime.now(TAIPEI_TZ).isoformat(),
         }
-        result.errors.append({"path": path, "reason": reason})
+        result.errors.append({"path": path, "reason": reason, "retryable": is_retryable_error(exc)})
         errors = [err for err in state.get("errors", []) if err.get("inboxPath") != path]
         errors.append(entry)
         state["errors"] = errors
@@ -812,52 +881,6 @@ class ArchiveJob:
     async def _ensure_roots(self) -> None:
         for name in ("Content", "Catalog", "System"):
             await self.adapter.ensure_folder(f"{self.root}/{name}")
-
-    async def _acquire_archive_lock(self) -> str:
-        path = f"{self.root}{LOCK_PATH_SUFFIX}"
-        owner = secrets.token_hex(16)
-        deadline = time.monotonic() + max(self.lock_wait_seconds, 0)
-        while True:
-            now = datetime.now(timezone.utc)
-            payload = {
-                "schemaVersion": 1,
-                "owner": owner,
-                "acquiredAt": now.isoformat(),
-                "expiresAt": (now + timedelta(seconds=max(self.lock_ttl_seconds, 1))).isoformat(),
-            }
-            body = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-            try:
-                await self.adapter.upload_new_file(path, body.encode("utf-8"), "application/json; charset=utf-8")
-                stored, _ = await self._load_json(path, default=None)
-                if isinstance(stored, dict) and stored.get("owner") == owner:
-                    return owner
-            except OneDriveError as exc:
-                if exc.status_code != 409 and exc.code != "nameAlreadyExists":
-                    raise
-                existing, _ = await self._load_json(path, default=None)
-                if _lock_expired(existing, self.lock_ttl_seconds):
-                    try:
-                        await self.adapter.delete_item(path)
-                    except OneDriveError as delete_exc:
-                        if delete_exc.status_code != 404:
-                            raise
-                    continue
-            if time.monotonic() >= deadline:
-                raise OneDriveError(423, "archive lock is held by another writer")
-            await asyncio.sleep(LOCK_POLL_SECONDS)
-
-    async def _release_archive_lock(self, owner: str) -> None:
-        path = f"{self.root}{LOCK_PATH_SUFFIX}"
-        try:
-            stored, _ = await self._load_json(path, default=None)
-        except (OneDriveError, SubmissionError):
-            return
-        if isinstance(stored, dict) and stored.get("owner") == owner:
-            try:
-                await self.adapter.delete_item(path)
-            except OneDriveError as exc:
-                if exc.status_code != 404:
-                    raise
 
     async def _reuse_archived_group(self, members: list[_PreparedPair]) -> str | None:
         cover = members[0]
@@ -881,28 +904,52 @@ class ArchiveJob:
             if await self._group_hashes_match(folder, expected):
                 matches.append((str(item.get("updatedAt") or ""), content_id))
         if not matches:
-            parent = _content_folder(self.root, cover.visibility, cover.owner_id, "Images", cover.created_at)
-            try:
-                children = await self.adapter.list_children(parent)
-            except OneDriveError as exc:
-                if exc.status_code == 404:
-                    return None
-                raise
-            for child in children:
-                if not child.is_folder or not child.name.startswith("img_"):
+            for content_id, meta in await self._images_missing_from_catalog(cover, items):
+                if not _archived_group_meta_matches(meta, cover):
                     continue
-                folder = f"{parent}/{child.name}"
-                meta, _ = await self._load_json(f"{folder}/meta.json", default=None)
-                if not isinstance(meta, dict) or not _archived_group_meta_matches(meta, cover):
-                    continue
+                folder = _group_folder(self.root, cover, content_id)
                 if await self._group_hashes_match(folder, expected):
-                    matches.append((str(meta.get("updatedAt") or ""), child.name))
+                    matches.append((str(meta.get("updatedAt") or ""), content_id))
         if not matches:
             return None
         matches.sort()
         return matches[0][1]
 
+    async def _images_missing_from_catalog(
+        self, prepared: _PreparedPair, items: list[dict[str, Any]]
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """Image posts of the month that reached Content but not Catalog.
+
+        Catalog already describes every other folder, so one listing replaces
+        reading ``meta.json`` in all of them.
+        """
+        listed = {item.get("id") for item in items}
+        parent = _content_folder(
+            self.root, prepared.visibility, prepared.owner_id, "Images", prepared.created_at
+        )
+        found: list[tuple[str, dict[str, Any]]] = []
+        for child in await self._children(parent):
+            if not child.is_folder or not child.name.startswith("img_") or child.name in listed:
+                continue
+            try:
+                meta = json.loads(await self.adapter.download_bytes(f"{parent}/{child.name}/meta.json"))
+            except OneDriveError as exc:
+                if exc.status_code == 404:
+                    continue
+                raise
+            except ValueError:
+                continue
+            if isinstance(meta, dict):
+                found.append((child.name, meta))
+        return found
+
     async def _reuse_archived_image(self, prepared: _PreparedPair) -> str | None:
+        assert prepared.derivatives is not None
+        size = len(prepared.derivatives.original)
+        month = _taipei_month(prepared.created_at.isoformat())
+        parent = _content_folder(
+            self.root, prepared.visibility, prepared.owner_id, "Images", prepared.created_at
+        )
         catalog_root = _catalog_root(self.root, prepared.visibility, prepared.owner_id)
         catalog_path = f"{catalog_root}/images-{prepared.created_at.astimezone(TAIPEI_TZ).year}.json"
         try:
@@ -920,13 +967,19 @@ class ArchiveJob:
                 continue
             if int(item.get("imageCount") or 1) > 1:
                 continue
-            folder = (
-                f"{_content_folder(self.root, prepared.visibility, prepared.owner_id, 'Images', prepared.created_at)}"
-                f"/{content_id}"
-            )
-            digest = await self._original_hash(folder)
-            if digest == prepared.body_hash:
+            if _taipei_month(item.get("createdAt")) not in (None, month):
+                continue
+            # Different sizes cannot be the same file, so no download is needed.
+            if _original_size(item) not in (None, size):
+                continue
+            if await self._original_hash(f"{parent}/{content_id}") == prepared.body_hash:
                 matches.append((str(item.get("updatedAt") or ""), content_id))
+        if not matches:
+            for content_id, meta in await self._images_missing_from_catalog(prepared, items):
+                if not _archived_image_meta_matches(meta, prepared):
+                    continue
+                if await self._original_hash(f"{parent}/{content_id}") == prepared.body_hash:
+                    matches.append((str(meta.get("updatedAt") or ""), content_id))
         if not matches:
             return None
         matches.sort()
@@ -966,10 +1019,24 @@ class ArchiveJob:
         data.setdefault("errors", [])
         return data, etag
 
-    async def _save_state(self, state: dict[str, Any], etag: str | None) -> None:
+    async def _save_state(self, state: dict[str, Any]) -> None:
         path = f"{self.root}{STATE_PATH_SUFFIX}"
-        await self.adapter.ensure_folder(f"{self.root}/System")
-        await self._put_json(path, state, if_match=etag)
+        try:
+            item = await self._put_json(path, state, if_match=self._state_etag)
+        except ConflictError:
+            # This run holds the archive lock, so the newer copy is normally our
+            # own save whose response was lost. Keep any entry only it has.
+            stored, self._state_etag = await self._load_state()
+            state["items"] = {**stored["items"], **state.get("items", {})}
+            item = await self._put_json(path, state, if_match=self._state_etag)
+        self._state_etag = item.e_tag
+
+    async def _checkpoint_state(self, state: dict[str, Any]) -> None:
+        """Save progress after one post, so a run cut off later keeps it."""
+        try:
+            await self._save_state(state)
+        except (OneDriveError, httpx.RequestError) as exc:
+            log.warning("ingestion state was not saved after a post: %s", type(exc).__name__)
 
     async def _load_catalog_file(self, path: str) -> tuple[int, list[dict[str, Any]], str | None]:
         data, etag = await self._load_json(path, default=None)
@@ -1017,7 +1084,7 @@ class ArchiveJob:
             raise
 
 
-def _parse_filename(name: str) -> _ParsedName | None:
+def parse_inbox_filename(name: str) -> _ParsedName | None:
     match = FILENAME_RE.match(name)
     if match is None:
         return None
@@ -1263,7 +1330,7 @@ def _group_complete(members: list[_PreparedPair]) -> bool:
     return len(orders) == total and set(orders) == set(range(1, total + 1))
 
 
-def _reuse_group_content_id(members: list[_PreparedPair], state: dict[str, Any]) -> str | None:
+def _recorded_content_id(members: list[_PreparedPair], state: dict[str, Any]) -> str | None:
     items = state.get("items", {})
     for member in members:
         recorded = items.get(member.key)
@@ -1295,52 +1362,8 @@ def _clear_errors(state: dict[str, Any], inbox_paths: set[str]) -> None:
     state["errors"] = [err for err in state.get("errors", []) if err.get("inboxPath") not in inbox_paths]
 
 
-def _article_body_path(root: str, item: dict[str, Any], content_id: str) -> str | None:
-    created = item.get("createdAt")
-    visibility = item.get("visibility") or "private"
-    owner_id = item.get("ownerMemberId")
-    if not isinstance(created, str):
-        return None
-    try:
-        created_at = datetime.fromisoformat(created)
-    except ValueError:
-        return None
-    if created_at.tzinfo is None:
-        created_at = created_at.replace(tzinfo=TAIPEI_TZ)
-    if visibility == "private" and not isinstance(owner_id, str):
-        return None
-    folder = _content_folder(root, str(visibility), str(owner_id or ""), "Articles", created_at)
-    return f"{folder}/{content_id}.md"
-
-
 def _image_content_type(ext: str) -> str:
     return {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[ext]
-
-
-def _lock_expired(payload: Any, ttl_seconds: float) -> bool:
-    if not isinstance(payload, dict):
-        return True
-    expires = payload.get("expiresAt")
-    if isinstance(expires, str):
-        try:
-            expires_at = datetime.fromisoformat(expires.replace("Z", "+00:00"))
-        except ValueError:
-            expires_at = None
-        else:
-            if expires_at.tzinfo is None:
-                expires_at = expires_at.replace(tzinfo=timezone.utc)
-            return datetime.now(timezone.utc) >= expires_at.astimezone(timezone.utc)
-    acquired = payload.get("acquiredAt")
-    if isinstance(acquired, str):
-        try:
-            acquired_at = datetime.fromisoformat(acquired.replace("Z", "+00:00"))
-        except ValueError:
-            return True
-        if acquired_at.tzinfo is None:
-            acquired_at = acquired_at.replace(tzinfo=timezone.utc)
-        age = (datetime.now(timezone.utc) - acquired_at.astimezone(timezone.utc)).total_seconds()
-        return age >= max(ttl_seconds, 1)
-    return True
 
 
 def _item_group_slug(item: dict[str, Any]) -> str | None:
@@ -1363,6 +1386,19 @@ def _taipei_day(value: Any) -> str | None:
     if created.tzinfo is None:
         created = created.replace(tzinfo=TAIPEI_TZ)
     return created.astimezone(TAIPEI_TZ).date().isoformat()
+
+
+def _taipei_month(value: Any) -> str | None:
+    day = _taipei_day(value)
+    return day[:7] if day else None
+
+
+def _original_size(item: dict[str, Any]) -> int | None:
+    """Byte size of the original that Catalog recorded, if any."""
+    value: Any = item
+    for key in ("storage", "variants", "original", "bytes"):
+        value = value.get(key) if isinstance(value, dict) else None
+    return value if isinstance(value, int) else None
 
 
 def _catalog_group_matches(item: dict[str, Any], cover: _PreparedPair) -> bool:
@@ -1395,6 +1431,14 @@ def _archived_group_meta_matches(meta: dict[str, Any], cover: _PreparedPair) -> 
         return False
     count = meta.get("imageCount")
     return count in (None, cover.group.total) or int(count or 0) == cover.group.total
+
+
+def _archived_image_meta_matches(meta: dict[str, Any], prepared: _PreparedPair) -> bool:
+    return (
+        meta.get("ownerMemberId") == prepared.owner_id
+        and (meta.get("visibility") or "private") == prepared.visibility
+        and int(meta.get("imageCount") or 1) <= 1
+    )
 
 
 def _group_folder(root: str, cover: _PreparedPair, content_id: str) -> str:

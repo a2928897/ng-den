@@ -22,7 +22,7 @@ import logging
 import time
 from collections import defaultdict, deque
 from datetime import date as Date, datetime, timedelta, timezone
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -34,6 +34,7 @@ from ng_den.agents import (
     CachedAgentRegistry,
     verify_agent_key,
 )
+from ng_den.archive_tasks import AcceptedUpload
 from ng_den.config import Settings
 from ng_den.ingest_validation import (
     ArticleMeta,
@@ -137,7 +138,7 @@ def build_ingest_router(
     settings: Settings,
     *,
     rate_limiter: SlidingWindowRateLimiter | None = None,
-    on_accepted: Callable[[], None] | None = None,
+    on_accepted: Callable[[AcceptedUpload], Awaitable[None]] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1/ingest", tags=["ingest"])
     limiter = rate_limiter or SlidingWindowRateLimiter(
@@ -279,7 +280,15 @@ def build_ingest_router(
         )
         if on_accepted is not None:
             try:
-                on_accepted()
+                await on_accepted(
+                    AcceptedUpload(
+                        day_folder=day_folder,
+                        basename=basename,
+                        owner_id=agent.memberId,
+                        visibility=visibility,
+                        group=meta_obj.group if isinstance(meta_obj, ImageMeta) else None,
+                    )
+                )
             except Exception:
                 audit_log.exception("ingest archive follow-up failed")
         return {

@@ -24,9 +24,10 @@ from ng_den.agents import (
     new_agent_record,
 )
 from ng_den.archive import ArchiveJob
+from ng_den.archive_lock import ArchiveLockLostError
 from ng_den.config import Settings
 from ng_den.main import build_token_store
-from ng_den.onedrive import GRAPH_BASE_URL, MicrosoftAuthService, OneDriveAdapter, NotAuthorizedError
+from ng_den.onedrive import GRAPH_BASE_URL, MicrosoftAuthService, NotAuthorizedError, OneDriveAdapter, OneDriveError
 from ng_den.tag_stats import rebuild_all_tag_stats
 
 
@@ -115,8 +116,11 @@ async def _run_archive() -> int:
         adapter = OneDriveAdapter(auth, client)
         try:
             result = await ArchiveJob(adapter, settings.normalized_root).run()
-        except NotAuthorizedError as exc:
+        except OneDriveError as exc:
             print(f"Error: {exc.message}", file=sys.stderr)
+            return 1
+        except (ArchiveLockLostError, httpx.RequestError) as exc:
+            print(f"Error: {type(exc).__name__}: {exc}", file=sys.stderr)
             return 1
 
     print(f"archived: {len(result.archived)}")

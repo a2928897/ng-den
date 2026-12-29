@@ -5,9 +5,11 @@ Values come from ``backend/.env`` (git-ignored). See ``backend/.env.example``.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -57,6 +59,21 @@ class Settings(BaseSettings):
     archive_after_ingest: bool = True
     archive_min_age_sec: float = 15.0
 
+    # Event-triggered archive through Cloud Tasks. Set the first three on both
+    # Cloud Run services, or none of them. With them set, the watch loop and the
+    # in-process archive after ingest stay off regardless of the values above.
+    # - queue: projects/{project}/locations/{region}/queues/{queue}
+    # - url: the full backend's /api/v1/system/inbox-sync
+    # - service_account: identity in the OIDC token that Cloud Tasks sends
+    # - audience: expected token audience; empty means the url
+    archive_tasks_queue: str = ""
+    archive_tasks_url: str = ""
+    archive_tasks_service_account: str = ""
+    archive_tasks_audience: str = ""
+    # Start no new post after this long, so the run ends cleanly and is retried
+    # before the 30-minute limit of Cloud Tasks.
+    archive_task_budget_sec: float = 1500.0
+
     # Browser origins allowed to call the full-mode reader API (comma-separated).
     # Empty means no cross-origin CORS headers. "*" is ignored; credentials are sent.
     cors_allowed_origins: str = ""
@@ -72,6 +89,30 @@ class Settings(BaseSettings):
     login_ip_limit_per_min: int = 10
     interaction_write_limit_per_min: int = 30
     interaction_summary_cache_ttl_sec: float = 10.0
+
+    @model_validator(mode="after")
+    def _check_archive_tasks(self) -> Settings:
+        """Refuse to start half configured: that could leave nothing archiving."""
+        values = (self.archive_tasks_queue, self.archive_tasks_url, self.archive_tasks_service_account)
+        if not any(values):
+            return self
+        if not all(values):
+            raise ValueError(
+                "ARCHIVE_TASKS_QUEUE, ARCHIVE_TASKS_URL and ARCHIVE_TASKS_SERVICE_ACCOUNT must be set together"
+            )
+        if not re.fullmatch(r"projects/[^/]+/locations/[^/]+/queues/[^/]+", self.archive_tasks_queue):
+            raise ValueError("ARCHIVE_TASKS_QUEUE must be projects/{project}/locations/{region}/queues/{queue}")
+        if not self.archive_tasks_url.startswith("https://"):
+            raise ValueError("ARCHIVE_TASKS_URL must be an https URL")
+        return self
+
+    @property
+    def archive_tasks_configured(self) -> bool:
+        return bool(self.archive_tasks_queue)
+
+    @property
+    def archive_tasks_token_audience(self) -> str:
+        return self.archive_tasks_audience or self.archive_tasks_url
 
     @property
     def is_configured(self) -> bool:
