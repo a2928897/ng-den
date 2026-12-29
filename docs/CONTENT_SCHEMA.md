@@ -329,7 +329,7 @@ Catalog 只保存列表畫面需要的資訊與位置，不保存本體與完整
 
 投遞閘道在本體與 sidecar 寫入 `/Inbox` 後即回覆成功，不等下列歸檔步驟。正式環境設定 Cloud Tasks 佇列後，由佇列任務觸發歸檔；本機未設定佇列時在背景執行。
 
-1. Delta API 偵測 `/Inbox/{date}/` 新增檔案 → 以 basename 配對本體與 `.meta.json`
+1. 列出 `/Inbox/{date}/` 內的檔案 → 以 basename 配對本體與 `.meta.json`
 2. 依第 1.4 節驗證；失敗 → 記入 `ingestion-state.json` 的 `errors`，保留在 Inbox
 3. 依第 5 節查既有 Content ID；沒有才新產生，並先存入 `ingestion-state.json`
 4. 依 `visibility` 分流：`family` 寫入 `/Content/Family/…` 與 `/Catalog/family/…`；`private` 寫入 `/Content/Private/{ownerMemberId}/…` 與 `/Catalog/private/{memberId}/…`
