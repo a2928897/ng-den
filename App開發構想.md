@@ -14,7 +14,7 @@
 > 8. **投遞路徑分流與高資安防線（2026-12-25）**：Meta Muse 無原生 OneDrive 連接器，不直接接入 Microsoft Graph，改經由 **Backend 受限投遞閘道（Ingestion Gateway）** 推送至 `/Inbox`；Grok Bot 維持原生 OneDrive 連線直寫 `/Inbox`。閘道採用獨立金鑰／簽章驗證、嚴格檔案與圖片解碼檢查、速率限制與稽核日誌（3.1.1）
 > 9. **多家人 Agent 歸屬標記與前端主導快取同步（2026-12-25）**：每位家人的 Muse 各自持有獨立可撤銷金鑰，閘道自動以 `{prefix}--{memberHandle}--{visibility}--{slug}` 命名並在 sidecar 寫入 `submittedBy` 所屬人員標記（詳見 `docs/MUSE_INGEST_GUIDE.md`）；前端以 `manifest.json` 主導比對，採本機永久快取（不可變媒體）＋增量同步（`since` / `sinceVersion`）＋歷史年份分區按需載入，避免重複請求後端（詳見 `docs/CONTENT_SCHEMA.md` 3.4）
 > 10. **內容權限分區（2026-12-25）**：新增 `visibility` 屬性（`private` 預設／`family`），Muse 推送時宣告、檔名帶權限段供人眼辨識，但權限判斷一律以 sidecar／Catalog 欄位為準；正式庫拆為 `/Content/Family` 與 `/Content/Private/{memberId}`、Catalog 拆為 `family` 與 `private/{memberId}` 分區。擁有者也不得檢視他人的私人內容，私人內容僅本人登入後在其專區可見（詳見 `docs/CONTENT_SCHEMA.md` 第 0、2、3 節）
-> 11. **Inbox 自動歸檔（2026-12-25）**：內容進入 `/Inbox` 後由 Backend 自動驗證並歸檔。Muse 投遞閘道在寫入成功後立即歸檔；直接寫入 `/Inbox` 的檔案由 Backend 監看偵測。組圖未到齊時等待，不提前歸檔（3.1.2）
+> 11. **Inbox 自動歸檔（2026-12-25）**：內容進入 `/Inbox` 後由 Backend 自動驗證並歸檔。組圖未到齊時等待，不提前歸檔。觸發方式已於 2026-12-29 改為佇列，見第 49 項（3.1.2）
 > 12. **組圖合併歸檔（2026-12-25）**：同一日期、同一擁有者、同一 `visibility`、同一 `group.slug` 的圖片，在 `order` 全部到齊後合併為一篇組圖貼文；未到齊的組圖留在 `/Inbox`（3.1.3）
 > 13. **閱讀器響應式版面（2026-12-25）**：閱讀器 UI 必須具備良好的響應式版面。手機是主要畫面；平板直向與桌面也必須正確顯示。版面依視窗寬度與 Material 3 斷點切換（8.10）
 > 14. **本機密鑰（2026-12-25）**：`backend/.env` 與 `backend/.onedrive-token.json` 只存在本機檢出，不可提交或推送。Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token。需要這些本機值、路徑或部署識別時，讀取本機 `backend/.env`，不要把實值寫回倉庫；雲端 Agent 讀不到這些檔案。`backend/.env.example` 只列出變數名稱（見 9.1 與 `.cursor/rules/local-secrets.mdc`）
@@ -34,7 +34,7 @@
 > 28. **首頁只顯示最新文章與圖片（2026-12-26）**：首頁文章只顯示最新 3 篇，圖片只顯示最新 6 張卡片。同一組圖只算一張卡片。日期順序沿用首頁既有的最新在前（8.13）。
 > 29. **圖片短標題與上傳日期（2026-12-26）**：讀者看到的圖片標題只顯示簡短標題。若保存的標題重複了說明（含截斷後的說明前綴，如海倫、秋樺每日圖文），顯示時去掉重複部分，說明仍留在內文。蛋黃與噗噗這類標題與內文本來就分開的圖片，保留原本短標題。上傳日期以小字顯示在標題右下角。不改寫已歸檔的 OneDrive 檔案（8.14）。
 > 30. **圖片詳情本機快取（2026-12-26）**：閱讀器把已成功載入的圖片詳情留在同一個工作階段的記憶體裡。再次打開同一張圖或同一組圖時，若詳情已在快取中，立即顯示檢視畫面，不再進入載入狀態。第一次打開、快取裡沒有該詳情時，仍可顯示載入。圖片存取仍由 Backend 檢查（8.12）。
-> 31. **歸檔跨行程鎖定與冪等（2026-12-26）**：同一組 Inbox 來源檔只能寫成一篇正式貼文。兩個歸檔行程（本機、完整模式監看、投遞後歸檔）重疊時，必須以 OneDrive 上的跨行程鎖串行處理；同一來源檔若已歸檔，沿用既有 Content ID，不得再新增 Catalog 項目或第二份內容資料夾（3.1.2、4.2、10.2）。
+> 31. **歸檔跨行程鎖定與冪等（2026-12-26）**：同一組 Inbox 來源檔只能寫成一篇正式貼文。兩個歸檔行程（例如佇列任務與手動歸檔）重疊時，必須以 OneDrive 上的跨行程鎖串行處理；同一來源檔若已歸檔，沿用既有 Content ID，不得再新增 Catalog 項目或第二份內容資料夾（3.1.2、4.2、10.2）。
 > 32. **應用內房子標誌圓角（2026-12-26）**：登入頁與已登入黑色啟動畫面上顯示的房子標誌，白色正方形必須以 CSS 裁成一致、好看的圓角。其他應用內再顯示同一張標誌時，也使用同樣圓角。主畫面／PWA／Apple Touch／favicon 圖示不必因此重做（8.11）。
 > 33. **組圖開啟時限（2026-12-26）**：打開一組圖片應在 3 秒內完成。Backend 對登入、Catalog、圖片詳情與媒體讀取記錄分段耗時，用來找出這段時間花在哪裡（8.4、8.12）。
 > 34. **閱讀器下載使用已保存的 item id（2026-12-26）**：閱讀器向 OneDrive 下載 Catalog、圖片說明 `meta.json`，以及 display／thumb／original 媒體時，使用已保存的 item id 直接下載內容，不再先查路徑。Catalog 的 `manifest.json` 與各年度 Catalog 檔的 item id 存在 `/System/catalog-ids.json`，第一次讀取也使用這些 id。若沒有 id，先查一次路徑並在可安全寫入時保存該 id；若 Graph 回報該項目已不存在，改以路徑讀取（8.12）。
@@ -47,13 +47,13 @@
 > 41. **文章與圖片標籤篩選（2026-12-27）**：文章清單與圖片清單各自提供篩選。打開後列出該區已載入內容的標籤；點選一個標籤後，只顯示含該標籤的內容，並顯示一共多少筆。文章與圖片的篩選互不影響。在文章或圖片詳情點選標籤，會回到對應清單並完成該標籤查找。圖片以清單卡片計筆，同一組圖只算一筆（3.4）。
 > 42. **清單標題列放篩選（2026-12-27）**：文章清單與圖片清單的「篩選」放在頁面標題同一列右側，用橫向空間。已選標籤的筆數與清除篩選列在標題列下方。標籤面板仍佔整列寬度。
 > 43. **標籤計次與篩選選單（2026-12-27）**：每個可見分區保存標籤使用次數，歸檔後自動重算。篩選選單依全局次數把熱門標籤排前面，可用部分文字查找標籤。選單預設最多顯示 30 個標籤，按下展開才顯示其餘。「篩選」是功能鍵，外觀與下方標籤選項不同。
-> 44. **投遞確認與歸檔分離（2026-12-27）**：投遞閘道在內容寫入 `/Inbox` 後立即回覆成功。歸檔改在背景執行，不再擋住投遞回覆。歸檔失敗的項目留在 `/Inbox`，由後續背景歸檔或監看重試（3.1.2）。
+> 44. **投遞確認與歸檔分離（2026-12-27）**：投遞閘道回覆 Muse 時不等待歸檔完成。歸檔失敗的項目留在 `/Inbox`。原本的背景歸檔已於 2026-12-29 改為佇列觸發，見第 49 項（3.1.2）。
 > 45. **「我的」頁版本與登出（2026-12-27）**：登出鍵固定在「我的」頁右下角。同一頁顯示前端版本號與前端檔案最後更新時間，方便確認是否已是最新版本。
 > 46. **開源文件與圖片路徑維持現況（2026-12-27）**：倉庫與提示詞範本只保留佔位符。家庭圖片繼續由閱讀器 Backend 驗證後代理下載，不改成前端直連 OneDrive。規格中的永久圖片快取仍待實作。
 > 47. **開啟時先顯示本機內容（2026-12-28）**：裝置上已有登入資訊時直接進入頁面，先顯示上次保存的目錄、文章與圖片，再於背景確認登入並檢查新內容，有變更才局部更新。連不上伺服器時保留登入與畫面上的內容；伺服器拒絕登入時才回到登入頁。登出會清除該成員在這台裝置上的內容（3.2、8.8、8.11、8.12）。
 > 48. **管理者模式與標籤統計（2026-12-28）**：「我的」頁標題右側新增齒輪，只有 owner 與 admin 看得到，點開進入管理者模式。第一項功能是「標籤統計」，可分別查看文章與圖片的所有標籤和使用次數。之後的帳號維護等管理功能也放在這裡（8.15）。
-> 49. **以佇列觸發歸檔（2026-12-29）**：Cloud Run 回覆後就不再給 CPU，背景歸檔會被中斷。設定 Google Cloud Tasks 佇列後，投遞閘道寫入 `/Inbox`、建立一個歸檔任務，再回覆 Muse；Cloud Tasks 呼叫完整模式後端，歸檔在該請求內做完才回應。不新增第三個服務，也不用排程。沒有設定佇列時，本機維持原本的背景歸檔與監看（3.1.2）。
-> 50. **加快重複檢查（2026-12-29）**：歸檔前的重複檢查不再逐一讀取當月每個圖片資料夾的 `meta.json`，也不再下載每篇文章。改用匯入狀態與 Catalog 比對，只檢查 Catalog 沒有列出的資料夾。內容已寫入 `/Content` 但 Catalog 尚未更新時，仍須沿用同一個 Content ID（3.1.2）。
+> 49. **以佇列觸發歸檔（2026-12-29）**：正式環境的歸檔改由 Google Cloud Tasks 觸發，取代投遞後的背景歸檔與定期監看，避免歸檔做到一半被中斷。架構、用途、原因與規則見 3.1.2。
+> 50. **加快重複檢查（2026-12-29）**：歸檔前的重複檢查改用匯入狀態與 Catalog 比對，不再逐一讀取當月所有貼文；中斷後重試仍沿用同一個 Content ID（3.1.2）。
 
 ## 核心定位
 
@@ -108,7 +108,8 @@ AI 的職責是**產生內容**，不是在閱讀時進行 RAG 問答（此界�
 | AI Content Generation | Meta Muse / Grok Bot | 每日產生文章、圖片與圖片說明 | 已決定 |
 | Content Ingestion | Meta Muse（Backend 受限投遞閘道）／Grok Bot（原生 OneDrive） | 分流投遞至 OneDrive `/Inbox`，Muse 不接觸 Graph Token | 已決定 |
 | Backend Framework | Python FastAPI | API、內容索引、Catalog 與互動資料管理 | 已決定 |
-| Backend Hosting | Google Cloud Run | 無伺服器後端執行環境 | 已決定 |
+| Backend Hosting | Google Cloud Run | 無伺服器後端執行環境；同一份程式部署成投遞閘道與完整模式後端 | 已決定 |
+| Archive Trigger | Google Cloud Tasks | 投遞後觸發歸檔，失敗時重試（3.1.2） | 已決定（已上線） |
 | Data Warehouse & Database | OneDrive Personal 1TB | 原始內容、JSON Catalog、UserData、系統狀態 | 已決定 |
 | Storage API | Microsoft Graph | OneDrive 檔案存取與 Delta 變更偵測 | 待 PoC |
 | Content Index | JSON Catalog（存放於 OneDrive） | 內容目錄與 Metadata；以 JSON 作為資料庫 | 已決定方向 |
@@ -155,7 +156,7 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 2. 依來源分流投遞至 OneDrive `/Inbox/{yyyy-mm-dd}/`：
    - **Meta Muse**：經由 Backend 的**受限投遞閘道（Ingestion Gateway）**推送（驗證金鑰、檔名、檔案內容後由 Backend 寫入 `/Inbox`）；Muse 永遠不持有 Graph Token，也不直接連 OneDrive
    - **Grok Bot**：透過原生 OneDrive 連線直接寫入 `/Inbox`（檔名前綴 `grok--`）
-3. Cloud Run 以 Microsoft Graph Delta API（或定期檢查 `/Inbox`）偵測新增與變更
+3. 投遞閘道登記一個歸檔任務後回覆 Muse，再由 Google Cloud Tasks 呼叫完整模式後端開始歸檔；Grok Bot 直接寫入的檔案由下一個歸檔任務或手動歸檔處理（架構與原因見 3.1.2）
 4. Backend 驗證檔案完整性與 sidecar 必填欄位，識別新增、修改、刪除的內容
 5. Backend 指派穩定 Content ID，將通過驗證的內容寫入或移至 OneDrive `/Content`，並產生縮圖、顯示尺寸圖、尺寸資訊與佔位色等衍生資料
 6. OneDrive 回傳檔案識別資訊（`itemId`、`eTag`）
@@ -178,30 +179,80 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 | **惡意訊息／XSS 防禦** | 文字與 JSON 強制 UTF-8 與 Schema 驗證；前端渲染 Markdown 與圖片說明前一律嚴格 sanitize |
 | **速率限制與稽核** | 單一 Agent 設定寫入頻率上限（例如每分鐘 60 次，超過回 `429`）；每次推送記錄時間、來源、IP、檔名、SHA-256 與核准／拒絕原因（絕不記錄金鑰） |
 
-#### 3.1.2 Inbox 自動歸檔（2026-12-25 確認）
+#### 3.1.2 Inbox 自動歸檔（2026-12-25 確認，2026-12-29 改由佇列觸發）
 
 內容進入 `/Inbox` 後，Backend **自動**完成驗證並歸檔至 `/Content` 與 Catalog，不需人工執行歸檔指令。
 
-- **Muse 投遞閘道**：成功寫入 `/Inbox` 後回覆投遞成功，不等待歸檔完成。有設定佇列時，先建立歸檔任務再回覆；沒有設定時，於背景執行歸檔
-- **直接寫入 `/Inbox` 的檔案**（例如 Grok Bot 以原生 OneDrive 連線寫入）：由 Backend 監看偵測後歸檔。設定佇列後監看關閉，這類檔案會在下一個歸檔任務或手動歸檔時一併處理
-- **組圖**：未到齊時等待整組到齊，不提前歸檔（見 3.1.3）
-- **跨行程鎖定**：歸檔開始前必須取得 OneDrive `/System/archive.lock`。本機行程內的鎖不夠；完整模式監看、投遞後歸檔、佇列任務與手動 `archive` 可能同時跑。鎖的效期 10 分鐘，執行期間持續續期；逾時後可被接手，結束時釋放。執行中若失去鎖，必須立即停止寫入。
-- **同一來源只寫一次**：同一組來源檔若已寫入 `/Content` 與 Catalog，後來的歸檔沿用既有 Content ID，不新增第二篇貼文。
-- **先記錄 ID 再寫入**：新的 Content ID 在寫入 `/Content` 之前先存進 `/System/ingestion-state.json`。寫到一半中斷時，重試沿用同一個 ID 接著寫完。
+正式環境的做法是「先收件、再歸檔」：投遞閘道把檔案存進 `/Inbox`，在 Google Cloud Tasks 登記一個歸檔任務，然後才回覆 Muse。Muse 不必等歸檔做完；歸檔由完整模式後端接手，做完才算結束。
+
+**架構**
+
+```mermaid
+flowchart TD
+    muse["Meta Muse"]
+    grok["Grok Bot"]
+    ingest["投遞閘道<br/>Cloud Run"]
+    inbox[("OneDrive /Inbox<br/>收件匣")]
+    queue["歸檔佇列<br/>Google Cloud Tasks"]
+    full["完整模式後端<br/>Cloud Run"]
+    store[("OneDrive /Content、/Catalog<br/>正式內容與目錄")]
+    reader["閱讀器<br/>Angular PWA"]
+
+    muse -->|"① 投遞"| ingest
+    ingest -->|"② 存檔"| inbox
+    ingest -->|"③ 登記歸檔任務"| queue
+    ingest -->|"④ 登記後才回覆成功"| muse
+    queue -->|"⑤ 呼叫歸檔，失敗會重試"| full
+    inbox -->|"⑥ 讀取待歸檔內容"| full
+    full -->|"⑦ 寫入正式內容，再清理 /Inbox"| store
+    store -->|"讀取"| full
+    full -->|"登入後提供內容"| reader
+    grok -.->|"直接寫入，不會登記任務"| inbox
+```
+
+**各部分的用途**
+
+| 部分 | 用途 |
+|---|---|
+| Meta Muse | 產生文章與圖片，投遞給閘道 |
+| 投遞閘道 | 檢查金鑰與檔案、存進 `/Inbox`、登記歸檔任務、回覆 Muse；本身不歸檔 |
+| `/Inbox` | 暫存收到的檔案；歸檔成功前原檔一直留著 |
+| 歸檔佇列（Cloud Tasks） | 記住「有內容要歸檔」，負責呼叫後端，失敗時再試 |
+| 完整模式後端 | 執行歸檔；同時也是閱讀器使用的後端 |
+| `/Content` 與 Catalog | 正式內容與目錄 |
+| 閱讀器 | 經完整模式後端讀取內容，不直接連 OneDrive |
+
+投遞閘道與完整模式後端是同一份程式，以不同模式部署成兩個 Cloud Run 服務。實際服務名、佇列名與網址只放在部署環境，不寫入本文。
+
+**為什麼這樣設計**
+
+Cloud Run 預設只在處理請求時提供 CPU。原本閘道先回覆 Muse，再於背景歸檔；回覆一送出就幾乎沒有 CPU，閒置約 15 分鐘後執行個體也會關閉，歸檔常常做到一半就中斷。2026-12-29 有三篇貼文因此晚了約 2.5 到 6 小時才出現。改由佇列呼叫後，歸檔本身就是一個請求，執行期間一直有 CPU。
+
+| 其他做法 | 不採用的原因 |
+|---|---|
+| 讓 Muse 等到歸檔做完 | Muse 要等好幾分鐘，也曾超過請求時限 |
+| 定時排程 | 沒有新內容也要一直執行，有新內容時還要等到下一次排程 |
+| CPU 一直開著 | 執行個體開著就計費，閒置後仍會關閉；歸檔中斷時沒有人負責重試 |
+| 閘道直接呼叫後端 | 閘道若等結果，Muse 也得跟著等；若不等，呼叫失敗時沒有人記得要重試 |
+
+**運作規則**
+
+- **任務數量**：單張圖片與文章各登記一個任務。組圖等整組到齊才登記一個，不為每張圖各跑一次；未到齊時不提前歸檔（見 3.1.3）。若一時查不出是否到齊，仍會登記任務，以免整組沒人處理。
+- **每次處理全部**：每個任務都會歸檔 `/Inbox` 裡所有已就緒的內容，不只處理觸發它的那一篇。
+- **重試**：歸檔鎖被占用、失去鎖、網路錯誤、OneDrive 暫時性錯誤或時間用盡時，由 Cloud Tasks 重試。最多嘗試 8 次，各次等待合計約 45 分鐘。8 次都失敗時，檔案留在 `/Inbox`，等下一個任務或手動歸檔。
+- **不重試的錯誤**：內容不合格等重試也無用的錯誤只記錄下來，檔案留在 `/Inbox`。
+- **任務登記失敗**：閘道會先在同一請求內再試，最多 3 次。仍失敗時 Muse 依然收到成功，因為檔案已安全存進 `/Inbox`；系統寫入一行 ERROR 日誌，內容等下一個任務或手動歸檔。閘道仍在執行時，下一次投遞會補登記，即使那次的組圖尚未到齊。不退回背景歸檔，以免又被中斷並與其他歸檔重疊。
+- **直接寫入 `/Inbox` 的檔案**：例如 Grok Bot 以原生 OneDrive 連線寫入時，不會登記任務。正式環境不監看 `/Inbox`，這類檔案要等下一個歸檔任務或手動歸檔。
+- **身分驗證**：任務帶有專用服務帳號的 OIDC Token。後端確認 Token 由 Google 簽發、尚未過期、對象（audience）是自己，而且來自該服務帳號，才開始歸檔。任務內容不放擁有者金鑰。
+- **歸檔鎖**：同一時間只能有一個歸檔在寫入，以 OneDrive `/System/archive.lock` 控制，佇列任務與手動歸檔都要先取得。鎖的效期 10 分鐘，執行中約每 2.5 分鐘續期一次；失去鎖時停止後續寫入，結束時釋放。執行者意外中斷時，鎖到期後可被接手。
+- **時間上限**：一次任務最長 30 分鐘。執行超過 25 分鐘就不再開始新的貼文，先保存進度並釋放鎖，剩下的由重試接續。
+- **同一來源只寫一次**：新的 Content ID 在寫入 `/Content` 之前先存進 `/System/ingestion-state.json`。寫到一半中斷時，重試沿用同一個 ID 接著寫完；同一組來源檔再次出現時也沿用既有 ID，不新增第二篇貼文。
 - **重複檢查的成本**：依序查匯入狀態、Catalog，最後列一次當月資料夾，只讀 Catalog 沒有列出的項目。單張圖片與文章只在檔案大小相同時才下載比對。讀取次數不得隨當月貼文數增加。
+- **失敗互不影響**：每歸檔一篇就保存一次匯入狀態；單一項目或組圖遇到網路逾時、斷線時只記為該項失敗，其餘照常歸檔。只有內容已寫入 `/Content` 且 Catalog 更新成功，才清理 `/Inbox`。
 
-歸檔失敗的項目保留在 `/Inbox`，待下次同步重試。清理 `/Inbox` 仍只在內容已寫入 `/Content` 且 Catalog 更新成功後進行。每歸檔一篇就保存一次匯入狀態；單一項目或組圖遇到網路逾時、斷線時只記為該項失敗，其餘照常歸檔。
+**設定**：入口沿用 `POST /api/v1/system/inbox-sync`。`ARCHIVE_TASKS_QUEUE`、`ARCHIVE_TASKS_URL`、`ARCHIVE_TASKS_SERVICE_ACCOUNT` 必須三個一起設定，只設定一部分時服務拒絕啟動。設定後，兩個服務都關閉背景歸檔與定期監看。本機開發不設定佇列時，才由本機後端在背景歸檔並定期監看 `/Inbox`。
 
-**佇列觸發（2026-12-29 確認）**
-
-- **建立時機**：檔案寫入 `/Inbox` 之後、回覆 Muse 之前。組圖只在整組到齊時建立一個任務，不為每張圖各跑一次。
-- **執行位置**：沿用 `POST /api/v1/system/inbox-sync`。歸檔在請求內完成才回應。每次歸檔會處理 `/Inbox` 裡所有已就緒的內容。
-- **建立失敗**：短暫錯誤在同一請求內重試。仍失敗時 Muse 依然收到成功，並寫入一行 ERROR 日誌；下一次投遞會補建任務，也可手動歸檔。不退回背景歸檔，以免與其他歸檔重疊又被中斷。
-- **重試**：鎖被占用、失去鎖、網路錯誤、OneDrive 暫時性錯誤或時間用盡時回非 2xx，由 Cloud Tasks 有限次重試。內容不合格等重試也無用的錯誤回 2xx 並留在 `/Inbox`，不無限重試。
-- **驗證**：任務帶專用服務帳號的 OIDC Token，由 Backend 驗證簽章、audience 與服務帳號 email。任務內容不放擁有者金鑰。
-- **時間上限**：Cloud Tasks 單次最長 30 分鐘。執行超過 25 分鐘就不再開始新的貼文，先保存並釋放鎖，剩下的由重試接續。
-- **不重疊**：設定佇列後，兩個服務都關閉投遞後背景歸檔與定期監看。手動歸檔維持可用。
-- **設定**：`ARCHIVE_TASKS_QUEUE`、`ARCHIVE_TASKS_URL`、`ARCHIVE_TASKS_SERVICE_ACCOUNT` 必須三個一起設定，只設定一部分時服務拒絕啟動。實值只放在部署環境。
+**成本（估算）**：預期落在免費額度內。Cloud Tasks 每月前 100 萬次操作免費，家庭用量遠低於此。Cloud Run 以每天 20 次、每次約 100 秒估算，每月約 60,000 vCPU 秒；免費額度約 180,000 vCPU 秒，由同一個帳單帳戶共用。每天次數是假設，實際費用以帳單為準。
 
 #### 3.1.3 組圖合併歸檔（2026-12-25 確認）
 
@@ -214,7 +265,7 @@ RAG、FAISS、Chroma、Vector Database、Embedding Pipeline、Microservices、Po
 
 **OneDrive 的定位**：同時是 **Data Warehouse** 與 **Database**。永久保存 Markdown、圖片、圖片說明、未來支援的內容，並以 JSON 保存 Catalog、UserData 與系統狀態。OneDrive 是唯一真相來源（Single Source of Truth）。
 
-**Backend 的定位**：負責偵測 OneDrive 變更、驗證與索引、產生衍生媒體、更新 JSON Catalog、寫入互動紀錄，以及維護同步狀態。
+**Backend 的定位**：負責收件與歸檔、驗證與索引、產生衍生媒體、更新 JSON Catalog、寫入互動紀錄，以及維護同步狀態。
 
 建議 AI Agent 先寫入 `/Inbox`，待 Backend 完成驗證與編目後再進入 `/Content`。若後續確認 Agent 可穩定寫入完整且符合命名規範的內容，仍可評估改為直接寫入 `/Content`；無論採用哪一種路徑，Catalog 與系統狀態都只由 Backend 更新。
 
@@ -755,13 +806,13 @@ uv run family-admin list
 
 ## 七、Backend 架構
 
-只需一個 FastAPI 應用，採用 **Modular Monolith**：單一部署單位，內部模組化。
+只需一個 FastAPI 應用，採用 **Modular Monolith**：單一程式碼庫，內部模組化。
 
 | 模組 | 責任 |
 |---|---|
 | API | 對 Angular 提供統一介面（`/api/v1`） |
 | OneDrive Adapter | Microsoft Graph 存取、Delta Query、ETag 條件寫入 |
-| Ingestion Service | 偵測 `/Inbox` 新內容、驗證 sidecar、指派 Content ID、歸檔至 `/Content` |
+| Ingestion Service | 收到歸檔任務後處理 `/Inbox` 內容、驗證 sidecar、指派 Content ID、歸檔至 `/Content` |
 | Sync Service | 以 OneDrive 變更為準的增量同步與一致性管理 |
 | Catalog Service | JSON Catalog 生成、增量更新與必要時重建 |
 | Library Service | 內容查詢與分類、圖片說明讀取 |
@@ -771,7 +822,7 @@ uv run family-admin list
 | Auth Service | 擁有者 OneDrive 授權（Graph Token 管理）；成員帳號密碼驗證、JWT 簽發與驗證、登入失敗鎖定 |
 | System Service | 健康檢查、錯誤紀錄 |
 
-所有模組放在同一個 FastAPI 專案，兼顧架構邊界，也無需維護多個 Cloud Run 部署。
+所有模組放在同一個 FastAPI 專案，兼顧架構邊界。同一份程式以 `APP_MODE` 區分模式，部署成兩個 Cloud Run 服務：對外收件的投遞閘道，以及負責歸檔與閱讀的完整模式後端。兩者之間以 Cloud Tasks 佇列銜接（3.1.2）。
 
 OneDrive Adapter 需封裝讀寫、資料夾列舉、Delta Query、上傳工作階段與 `eTag` 條件更新。Ingestion Service 與 Sync Service 以 OneDrive 檔案變更為輸入，輸出為 `/Content`、衍生媒體與 JSON Catalog。Interaction Service 以使用者操作為輸入，輸出為 `/UserData/Interactions`。
 
@@ -1125,7 +1176,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 3. 透過 Refresh Token 維持後續存取能力
 4. Meta Muse 透過 Backend 受限投遞閘道將內容推送至 OneDrive `/Inbox`（不持有 Graph Token）
 5. Grok Bot 以原生 OneDrive 連線將內容寫入 OneDrive `/Inbox`
-6. Cloud Run 以 Delta API 偵測 OneDrive 變更，完成索引、縮圖與 Catalog 更新
+6. 完整模式後端收到歸檔任務後，完成驗證、縮圖與 Catalog 更新（3.1.2）
 7. Backend 代表各成員讀取內容、寫入互動，一律使用擁有者的 Graph Token
 
 本機密鑰只存在於擁有者本機檢出的 `backend/.env` 與 `backend/.onedrive-token.json`，不可提交或推送。Cloud Run 從 Google Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token，不讀這些本機檔。需要本機值的任務必須在本機進行；雲端 Agent 讀不到這些檔案。`backend/.env.example` 只列出變數名稱。需要本機路徑、應用程式識別或部署網址時，讀取本機 `backend/.env`，不要把實值寫回倉庫。AI 遵循專案規則 `.cursor/rules/local-secrets.mdc`。
@@ -1183,7 +1234,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 | 成員帳號密碼登入、JWT 簽發與自動換發、`tokenVersion` 強制登出 | P0 |
 | Microsoft Graph 讀寫 OneDrive | P0 |
 | Refresh Token 更新 | P0 |
-| Cloud Run 無人值守偵測 OneDrive 變更並更新 Catalog | P0 |
+| Cloud Run 收到歸檔任務後，無人值守完成歸檔並更新 Catalog | P0 |
 | Meta Muse 經 Backend 投遞閘道推送（金鑰驗證、檔案內容檢查） | P0 |
 | Grok Bot 經原生 OneDrive 連線寫入 | P0 |
 | Token 安全儲存 | P0 |
@@ -1198,7 +1249,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 - 不應將 Graph Token、JWT 簽章金鑰、擁有者操作金鑰或 AI API Key 放在 Angular 前端；前端只持有成員自己的 Access／Refresh Token
 - 除健康檢查、登入與更新 Token 外，閱讀器 API（含 Catalog 與圖片）都需要成員登入
 - 投遞 API 只接受投遞金鑰；成員 JWT 不能當投遞金鑰使用
-- 完整模式的 OneDrive／OAuth／inbox-sync／PoC 路由必須由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入不能列出、寫入或中斷 OneDrive，也不能觸發 inbox sync。PoC 路由預設關閉
+- 完整模式的 OneDrive／OAuth／inbox-sync／PoC 路由必須由 Backend 拒絕未授權呼叫，不可只依賴 Cloud Run IAM。家人登入不能列出、寫入或中斷 OneDrive，也不能觸發 inbox sync。inbox sync 只接受擁有者金鑰，或歸檔佇列專用服務帳號的 OIDC Token。PoC 路由預設關閉
 - 完整模式必須以 `CORS_ALLOWED_ORIGINS` 允許 GitHub Pages 來源呼叫閱讀器 API，包含預檢與前端授權標頭；CORS 不得放寬擁有者路由、成員登入或投遞模式的公開文件與閱讀器路由
 - 投遞模式不掛上述擁有者路由，呼叫時回 404。公開投遞服務不對匿名呼叫者提供 API 說明頁
 - 未知帳號登入只回通用錯誤，不透露帳號是否存在
@@ -1206,7 +1257,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 - 必須為 Token 失效設計恢復機制
 - 個人帳號的 Graph 權限與無人值守行為需實際 PoC 驗證
 - Meta Muse、Grok Bot、Backend 可能使用不同的 OneDrive 授權路徑，需確認三者寫入的是同一個資料夾範圍，且 Agent 權限僅涵蓋 `/Inbox`
-- Cloud Run 的排程工作監看 OneDrive 變更，並完成索引與 Catalog 更新
+- 正式環境不以排程或監看觸發歸檔，由 Cloud Tasks 呼叫完整模式後端完成索引與 Catalog 更新（3.1.2）
 - Graph 預先授權下載網址會過期，前端快取鍵**不可**使用該網址，必須使用 `/api/v1/media/{contentId}/{variant}?v={eTag}` 這類穩定網址
 
 ---
@@ -1215,9 +1266,9 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 
 同步的對象是 **OneDrive 檔案、JSON Catalog 與互動資料**。
 
-- **10.1 增量同步**：平常只處理 OneDrive Delta Query 回報的新增、修改、刪除，避免每天重新掃描整個資料倉儲。Delta Token 保存在 `/System/delta-token.json`。若 Delta Token 失效，再退回較大範圍的資料夾掃描。
+- **10.1 增量同步**：平常只處理 `/Inbox` 裡的新內容，避免每天重新掃描整個資料倉儲。歸檔由任務觸發，每次列出 `/Inbox` 的日期資料夾來決定要處理的內容。OneDrive Delta Query 的結果目前只用於同步紀錄，Delta Token 保存在 `/System/delta-token.json`。
 - **10.2 Idempotency**：同一個 OneDrive `itemId` 在相同 `eTag` 下重複處理，也不應產生重複文章或重複 Catalog 項目。Content ID 保持穩定；內容變更時更新既有項目，而不是新增一筆。同一組 Inbox 來源檔即使被兩個歸檔行程重疊處理，也只能留下一篇正式貼文；後來的寫入沿用既有 Content ID。互動寫入以 `opId` 判斷是否已處理。
-- **10.3 Recovery**：同步中途失敗時，不應遺失 `/Inbox` 或 `/Content` 中的原始資料、可重新執行、不應產生不一致的 Catalog。失敗項目保留在待處理狀態，待下次同步重試。Manifest 仍最後更新。
+- **10.3 Recovery**：同步中途失敗時，不應遺失 `/Inbox` 或 `/Content` 中的原始資料、可重新執行、不應產生不一致的 Catalog。失敗項目保留在待處理狀態；正式環境的歸檔由 Cloud Tasks 重試（3.1.2）。Manifest 仍最後更新。
 - **10.4 Reconciliation**：定期驗證 **OneDrive `/Content` 實際檔案與 Catalog 索引是否一致**、**互動摘要與互動檔是否一致**，並檢查 `/Inbox` 是否有逾期未處理項目。不需每天全量掃描，可從最近 Delta 變更與失敗項目開始。必要時可由 `/Content` 重建 Catalog、由互動檔重建摘要。
 
 刪除同樣以 OneDrive 為準：若正式內容已從 `/Content` 移除，Catalog 應標記或刪除對應項目；若僅 `/Inbox` 被撤回且尚未編目，則不寫入 Catalog。內容被刪除時，**互動檔不立即刪除**，改移至 `/UserData/Interactions/_orphaned/` 保留 90 天，避免誤刪後留言無法復原。
@@ -1334,13 +1385,14 @@ TypeScript Strict Mode、ESLint（angular-eslint）、Python Type Checking、Vit
 | OneDrive | 使用既有 1TB 訂閱，同時承擔資料倉儲與資料庫 |
 | GitHub | 應用程式原始碼託管，優先使用現有方案 |
 | GitHub Pages | 靜態網站部署 |
-| Cloud Run | 控制請求量與執行時間；排程以 Delta 同步為主 |
+| Cloud Run | 控制請求量與執行時間；只在有請求或歸檔任務時執行 |
+| Cloud Tasks | 每次投遞或每組圖片只登記一個任務；預期在免費額度內（估算見 3.1.2） |
 | JSON Catalog | 避免額外資料庫服務 |
 | IndexedDB / Cache Storage | 降低重複下載；圖片以不可變快取鍵永久保存在裝置 |
 | AI Content Generation | 使用既有 Meta Muse / Grok |
 | RAG / Vector DB | 不部署 |
 
-**低成本不等於零成本**：Cloud Run 的請求、CPU、記憶體、對外流量，以及排程、Secret Manager 等服務仍需依實際用量估算。圖片目前全經 Cloud Run 代理；家庭用量下流量仍可控，因此維持這條路徑。若之後流量明顯上升，再評估轉址至 Graph 預先授權下載網址，並繼續以多尺寸衍生圖減少傳輸量。內容直接寫入 OneDrive 後，資料路徑維持在既有 1TB 儲存與 Graph API 範圍內。
+**低成本不等於零成本**：Cloud Run 的請求、CPU、記憶體、對外流量，以及 Cloud Tasks、Secret Manager 等服務仍需依實際用量估算。圖片目前全經 Cloud Run 代理；家庭用量下流量仍可控，因此維持這條路徑。若之後流量明顯上升，再評估轉址至 Graph 預先授權下載網址，並繼續以多尺寸衍生圖減少傳輸量。內容直接寫入 OneDrive 後，資料路徑維持在既有 1TB 儲存與 Graph API 範圍內。
 
 ---
 
@@ -1385,8 +1437,8 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 閱讀器提供 Tag、標題與關鍵字搜尋
 - 不需要 RAG
 - 成本控制是重要原則
-- 內容進入 `/Inbox` 後自動歸檔：Muse 投遞寫入成功後立即回覆，歸檔在背景執行；直接寫入 `/Inbox` 的檔案由 Backend 監看偵測；組圖未到齊時等待（2026-12-27）
-- 正式環境的歸檔改由 Google Cloud Tasks 觸發，在完整模式後端的請求內做完；不新增服務、不用排程，設定佇列後關閉背景歸檔與監看（2026-12-29）
+- 內容進入 `/Inbox` 後自動歸檔；回覆 Muse 時不等待歸檔完成，組圖未到齊時等待（2026-12-27）
+- 正式環境的歸檔由 Google Cloud Tasks 觸發，在完整模式後端的請求內做完；不新增第三個 Cloud Run 服務、不用排程，也不使用背景歸檔與監看（2026-12-29，見 3.1.2）
 - 組圖依同一日期、擁有者、`visibility` 與 `group.slug` 合併為一篇貼文；每一個 `order` 到齊才歸檔，未到齊留在 `/Inbox`（2026-12-25）
 - 閱讀器 UI 必須具備良好響應式版面：手機為主要畫面，平板直向與桌面也必須正確顯示；版面依視窗寬度與 Material 3 斷點切換（2026-12-25）
 - 本機密鑰只存在本機檢出：`backend/.env` 與 `backend/.onedrive-token.json` 不可提交或推送；Cloud Run 從 Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token；需要本機值時在本機工作；`backend/.env.example` 只列出變數名稱（2026-12-25）
