@@ -1,14 +1,19 @@
+import { Location } from '@angular/common';
 import {
+  afterNextRender,
   Component,
   computed,
+  DestroyRef,
   effect,
   ElementRef,
   inject,
+  Injector,
   input,
   OnInit,
   signal,
   untracked,
   viewChild,
+  viewChildren,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { readApiError } from '../../core/api';
@@ -16,40 +21,59 @@ import { Catalog } from '../../core/catalog';
 import { groupOrderOf } from '../../core/image-groups';
 import { Layout } from '../../core/layout';
 import { Library } from '../../core/library';
-import { CatalogItem, ImageDetail as ImageDetailModel } from '../../core/models';
+import { ImageDetail as ImageDetailModel } from '../../core/models';
 import { ImageHeading } from '../../shared/image-heading/image-heading';
 import { InteractionPanel } from '../../shared/interaction-panel/interaction-panel';
 import { MarkdownView } from '../../shared/markdown-view/markdown-view';
 import { PageStatus } from '../../shared/page-status/page-status';
 import { ProtectedImage } from '../../shared/protected-image/protected-image';
+import { Tap } from '../../shared/tap/tap';
+import { ImageFullscreen, ViewerSlide } from './image-fullscreen/image-fullscreen';
 
-interface ViewerSlide {
-  contentId: string;
-  order: number;
-  catalog: CatalogItem;
-}
+/** Marks the history entry that the back button removes to leave full screen. */
+const FULLSCREEN_ENTRY = 'imageFullscreen';
 
 @Component({
   selector: 'app-image-detail',
-  imports: [RouterLink, ImageHeading, InteractionPanel, MarkdownView, PageStatus, ProtectedImage],
+  imports: [
+    RouterLink,
+    ImageFullscreen,
+    ImageHeading,
+    InteractionPanel,
+    MarkdownView,
+    PageStatus,
+    ProtectedImage,
+    Tap,
+  ],
   templateUrl: './image-detail.html',
   styleUrl: './image-detail.scss',
   host: {
     '(keydown)': 'onKeydown($event)',
+    '(document:keydown)': 'usingPointer.set(false)',
+    '(document:pointerdown)': 'usingPointer.set(true)',
   },
 })
 export class ImageDetail implements OnInit {
   private readonly library = inject(Library);
   private readonly catalog = inject(Catalog);
+  private readonly location = inject(Location);
+  private readonly injector = inject(Injector);
   protected readonly layout = inject(Layout);
   readonly id = input.required<string>();
   private readonly carousel = viewChild<ElementRef<HTMLElement>>('carousel');
+  private readonly openers = viewChildren<ElementRef<HTMLButtonElement>>('opener');
 
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
   protected readonly image = signal<ImageDetailModel | null>(null);
   protected readonly slides = signal<ViewerSlide[]>([]);
   protected readonly index = signal(0);
+  /** Starts open after a reload in full screen, because the history entry is still there. */
+  protected readonly fullscreen = signal(isFullscreenEntry(this.location.getState()));
+  /** Safari shows a focus ring when focus moves in code, even after a tap. This hides it. */
+  protected readonly usingPointer = signal(false);
+  /** True from closing until the browser has removed the history entry. */
+  private leavingEntry = false;
 
   private readonly detailCache = new Map<string, ImageDetailModel>();
 
@@ -117,6 +141,8 @@ export class ImageDetail implements OnInit {
       // Untracked: a background Catalog update must not move the open slide.
       untracked(() => void this.reload());
     });
+    const popState = this.location.subscribe((event) => this.onPopState(event.state));
+    inject(DestroyRef).onDestroy(() => popState.unsubscribe());
   }
 
   ngOnInit(): void {
@@ -163,20 +189,45 @@ export class ImageDetail implements OnInit {
       this.scrollToIndex(bounded, true);
       return;
     }
-    this.index.set(bounded);
-    void this.showSlide(bounded);
+    this.select(bounded);
     this.scrollToIndex(bounded, true);
+  }
+
+  protected select(index: number): void {
+    this.index.set(index);
+    void this.showSlide(index);
+  }
+
+  protected openFullscreen(): void {
+    if (this.fullscreen() || this.leavingEntry) {
+      return;
+    }
+    const state = this.location.getState();
+    this.location.go(this.location.path(true), '', {
+      ...(typeof state === 'object' ? state : null),
+      [FULLSCREEN_ENTRY]: true,
+    });
+    this.fullscreen.set(true);
+  }
+
+  protected closeFullscreen(): void {
+    if (!this.fullscreen()) {
+      return;
+    }
+    this.hideFullscreen();
+    this.leavingEntry = true;
+    this.location.back();
   }
 
   protected onCarouselScroll(event: Event): void {
     const track = event.target;
-    if (!(track instanceof HTMLElement) || track.clientWidth === 0) {
+    // Full screen selects the image while it is open.
+    if (this.fullscreen() || !(track instanceof HTMLElement) || track.clientWidth === 0) {
       return;
     }
     const nextIndex = Math.round(track.scrollLeft / track.clientWidth);
     if (nextIndex !== this.index() && nextIndex >= 0 && nextIndex < this.imageCount()) {
-      this.index.set(nextIndex);
-      void this.showSlide(nextIndex);
+      this.select(nextIndex);
     }
   }
 
@@ -196,6 +247,24 @@ export class ImageDetail implements OnInit {
 
   protected slideKey(slide: ViewerSlide): string {
     return `${slide.contentId}:${slide.order}`;
+  }
+
+  private onPopState(state: unknown): void {
+    this.leavingEntry = false;
+    if (isFullscreenEntry(state)) {
+      this.fullscreen.set(true);
+    } else if (this.fullscreen()) {
+      this.hideFullscreen();
+    }
+  }
+
+  private hideFullscreen(): void {
+    this.scrollToIndex(this.index(), false);
+    this.fullscreen.set(false);
+    afterNextRender(
+      () => this.openers()[this.index()]?.nativeElement.focus({ preventScroll: true }),
+      { injector: this.injector },
+    );
   }
 
   private showCachedIfReady(): boolean {
@@ -295,10 +364,14 @@ export class ImageDetail implements OnInit {
     if (typeof track.scrollTo === 'function') {
       track.scrollTo({
         left,
-        behavior: smooth ? 'smooth' : 'auto',
+        behavior: smooth ? 'smooth' : 'instant',
       });
       return;
     }
     track.scrollLeft = left;
   }
+}
+
+function isFullscreenEntry(state: unknown): boolean {
+  return typeof state === 'object' && state !== null && FULLSCREEN_ENTRY in state;
 }

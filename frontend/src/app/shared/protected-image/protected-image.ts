@@ -17,6 +17,8 @@ export class ProtectedImage {
   readonly width = input<number | undefined>(undefined);
   readonly height = input<number | undefined>(undefined);
   readonly dominantColor = input('#242b36');
+  /** 'contain' fills the parent's height and shows the whole image. */
+  readonly fit = input<'cover' | 'contain'>('cover');
 
   protected readonly src = signal<string | null>(null);
   protected readonly failed = signal(false);

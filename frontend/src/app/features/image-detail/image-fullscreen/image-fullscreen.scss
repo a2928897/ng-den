@@ -1,0 +1,102 @@
+dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+  animation: fade-in 150ms ease-out;
+}
+
+dialog::backdrop {
+  background: #000;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.track {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  touch-action: pan-x pan-y;
+  cursor: zoom-out;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.track:focus-visible {
+  outline: 2px solid var(--mat-sys-primary);
+  outline-offset: -4px;
+}
+
+.quiet .track {
+  outline: none;
+}
+
+.slide {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+app-protected-image {
+  display: block;
+  height: 100%;
+}
+
+/* Taps already close the view, so the button appears only for keyboard users. */
+.close {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+  z-index: 1;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid #fff;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.8);
+  color: inherit;
+}
+
+.close:not(:focus-visible),
+.quiet .close {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.close:focus-visible {
+  outline: 2px solid var(--mat-sys-primary);
+  outline-offset: 2px;
+}
+
+.counter {
+  position: absolute;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  left: 50%;
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
