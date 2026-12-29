@@ -318,7 +318,9 @@ Catalog 只保存列表畫面需要的資訊與位置，不保存本體與完整
 }
 ```
 
+- 新的 Content ID 在寫入 `/Content` 之前先存入，此時項目只有 `startedAt`，沒有 `archivedAt`；歸檔完成後才補上 `archivedAt`
 - 同一內容（同冪等鍵）重複投遞或同步重跑 → 沿用既有 Content ID、不新增 Catalog 項目
+- 狀態檔沒有記錄時，先比對 Catalog，再檢查當月 `/Content` 中 Catalog 未列出的項目；內容相同就沿用其 Content ID
 - 內容有變更（hash 不同）→ 更新既有項目，`metaRevision` 加一
 
 ---
@@ -329,7 +331,7 @@ Catalog 只保存列表畫面需要的資訊與位置，不保存本體與完整
 
 1. Delta API 偵測 `/Inbox/{date}/` 新增檔案 → 以 basename 配對本體與 `.meta.json`
 2. 依第 1.4 節驗證；失敗 → 記入 `ingestion-state.json` 的 `errors`，保留在 Inbox
-3. 依第 5 節冪等鍵查既有 Content ID；沒有才新產生
+3. 依第 5 節查既有 Content ID；沒有才新產生，並先存入 `ingestion-state.json`
 4. 依 `visibility` 分流：`family` 寫入 `/Content/Family/…` 與 `/Catalog/family/…`；`private` 寫入 `/Content/Private/{ownerMemberId}/…` 與 `/Catalog/private/{memberId}/…`
    文章：本體與補齊系統欄位的 `meta.json` 寫入對應分區的 `Articles/{yyyy}/{mm}/`
    圖片：原圖寫入內容資料夾，產生 `display.webp`、`thumb.webp`、尺寸、`dominantColor`、`blurhash`

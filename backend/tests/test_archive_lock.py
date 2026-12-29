@@ -76,7 +76,8 @@ async def test_run_stops_writing_when_another_writer_owns_the_lock(settings, tok
 
     assert inbox in graph.files
     assert not any(path.startswith((CATALOG_PREFIX, f"{ROOT}/Content/")) for path in graph.files)
-    assert f"{ROOT}/System/ingestion-state.json" not in graph.files
+    state = json.loads(graph.files[f"{ROOT}/System/ingestion-state.json"])
+    assert all("archivedAt" not in item for item in state["items"].values())
     assert json.loads(graph.files[LOCK])["owner"] == "someone-else"
 
 
