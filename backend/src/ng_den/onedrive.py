@@ -139,8 +139,9 @@ class SecretManagerTokenStore:
 
     Each ``save_refresh_token`` call adds a new secret version so rotated
     Microsoft refresh tokens survive Cloud Run restarts and redeploys.
-    After a successful write, older versions are destroyed and at most the
-    newest three remain (see ``ng_den.secret_versions``).
+    After a successful write, older versions are destroyed and only the
+    newest remains (see ``ng_den.secret_versions``). Microsoft keeps an older
+    refresh token valid, so another instance that already read one can finish.
     The Cloud Run service account needs, on this one secret only:
     - ``roles/secretmanager.secretAccessor`` (read ``versions/latest``)
     - ``roles/secretmanager.secretVersionAdder`` (write new version on rotation)
