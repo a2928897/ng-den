@@ -3,8 +3,8 @@ const MIN_CAPTION_PREFIX = 8;
 
 /**
  * Display title for the reader.
- * 蛋黃與噗噗 titles already keep a short scene name apart from the caption.
- * 海倫與秋樺 titles repeat a truncated caption prefix; strip that overlap.
+ * 角色三與角色四 titles already keep a short scene name apart from the caption.
+ * 角色一與角色二 titles repeat a truncated caption prefix; strip that overlap.
  * The upload date is shown separately, so it is removed from the heading.
  */
 export function shortImageTitle(title: string, caption = ''): string {

@@ -17,7 +17,7 @@ from ng_den.main import create_app
 from test_archive import ROOT, FakeArchiveGraph, _adapter, _put_grouped_image, _sidecar
 
 
-OWNER = "usr_01MANTVSDQXPPA9RDRCXF4GY8A"
+OWNER = "usr_01JFX000000000000000000001"
 
 
 class InMemoryRegistrySource:

@@ -32,7 +32,7 @@ from ng_den.inbox_sync import InboxSync
 from ng_den.main import create_app
 from test_archive import ROOT, FakeArchiveGraph, _put_article, _put_grouped_image, _sidecar
 
-OWNER = "usr_01MANTVSDQXPPA9RDRCXF4GY8A"
+OWNER = "usr_01JFX000000000000000000001"
 QUEUE = "projects/test-project/locations/test-region/queues/test-queue"
 URL = "https://backend.example/api/v1/system/inbox-sync"
 SERVICE_ACCOUNT = "archive-tasks@test-project.iam.gserviceaccount.com"

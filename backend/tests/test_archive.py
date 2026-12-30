@@ -15,7 +15,7 @@ from PIL import Image
 from ng_den.archive import ArchiveJob
 from ng_den.onedrive import MicrosoftAuthService, OneDriveAdapter
 
-OWNER = "usr_01MANTVSDQXPPA9RDRCXF4GY8A"
+OWNER = "usr_01JFX000000000000000000001"
 ROOT = "/ng-den"
 
 
@@ -475,7 +475,7 @@ async def test_fresh_upload_waits_until_size_settles(settings, token_store):
     assert meta_path in graph.files
 
 
-OTHER = "usr_01MANTVSDQXPPA9RDRCXF4GY8B"
+OTHER = "usr_01JFX000000000000000000002"
 
 
 def _put_grouped_image(
