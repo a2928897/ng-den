@@ -11,12 +11,12 @@ import json
 import sys
 from typing import Any
 
-MAX_SECRET_VERSIONS = 3
+MAX_SECRET_VERSIONS = 1
 SECRET_CLEANUP_CALL_TIMEOUT_SEC = 5.0
 
 
 def add_secret_version(client: Any, parent: str, data: bytes) -> None:
-    """Store ``data`` as the newest version, then destroy all but the newest few.
+    """Store ``data`` as the newest version, then destroy the older ones.
 
     A failed write raises and destroys nothing. A failed cleanup is logged
     and never fails the caller, because the new value is already stored.
@@ -34,12 +34,12 @@ def add_secret_version(client: Any, parent: str, data: bytes) -> None:
 
 
 def destroy_old_secret_versions(client: Any, parent: str, written: int) -> int:
-    """Keep the newest ``MAX_SECRET_VERSIONS`` enabled versions; destroy the rest.
+    """Keep the newest enabled version (``MAX_SECRET_VERSIONS``); destroy the rest.
 
     Safe across instances. Version numbers only grow and every instance runs
     this after its own write, so the last cleanup sees every version. A stale
-    listing destroys fewer versions, never one of the newest. The version just
-    written goes only when that many newer enabled versions already exist.
+    listing destroys fewer versions, never the newest. The version just
+    written goes only when a newer enabled version already exists.
     """
     from google.api_core.exceptions import FailedPrecondition
 
