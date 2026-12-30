@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -133,14 +134,39 @@ class FileTokenStore:
         return self.load_refresh_token() is not None
 
 
+# Secret Manager bills every enabled or disabled version, and each token
+# refresh adds one. Destroyed versions are free.
+KEPT_SECRET_VERSIONS = 3
+# Cleanup runs inside the request that refreshed the token, so bound it.
+# Anything left over is removed after a later write.
+MAX_SECRET_VERSIONS_DESTROYED_PER_WRITE = 10
+SECRET_CLEANUP_CALL_TIMEOUT_SEC = 5.0
+SECRET_CLEANUP_BUDGET_SEC = 10.0
+
+
+def _secret_version_number(name: str) -> int:
+    """``projects/{p}/secrets/{s}/versions/{n}`` -> ``n``. Higher is newer."""
+    return int(name.rsplit("/versions/", 1)[1])
+
+
+def _log_secret_cleanup(severity: str, event: str, **fields: Any) -> None:
+    """One JSON line on stderr, so command-line output on stdout stays clean."""
+    line = {"severity": severity, "message": event, "event": event, **fields}
+    sys.stderr.write(json.dumps(line, separators=(",", ":")) + "\n")
+    sys.stderr.flush()
+
+
 class SecretManagerTokenStore:
     """Persists the refresh token in Google Cloud Secret Manager.
 
     Each ``save_refresh_token`` call adds a new secret version so rotated
     Microsoft refresh tokens survive Cloud Run restarts and redeploys.
-    The Cloud Run service account needs:
+    After a successful write, older versions are destroyed and the newest
+    ``KEPT_SECRET_VERSIONS`` enabled versions stay.
+    The Cloud Run service account needs, on this one secret only:
     - ``roles/secretmanager.secretAccessor`` (read ``versions/latest``)
     - ``roles/secretmanager.secretVersionAdder`` (write new version on rotation)
+    - ``roles/secretmanager.secretVersionManager`` (list and destroy old versions)
     """
 
     def __init__(
@@ -197,17 +223,73 @@ class SecretManagerTokenStore:
         return None
 
     def save_refresh_token(self, refresh_token: str) -> None:
-        payload = json.dumps({"refresh_token": refresh_token}).encode("utf-8")
-        self._sm_client.add_secret_version(
-            request={"parent": self.secret_parent, "payload": {"data": payload}}
-        )
+        self._add_version(refresh_token)
 
     def clear(self) -> None:
         # Secret Manager rejects empty payloads; write an explicit null marker.
-        payload = json.dumps({"refresh_token": None}).encode("utf-8")
-        self._sm_client.add_secret_version(
+        self._add_version(None)
+
+    def _add_version(self, refresh_token: str | None) -> None:
+        payload = json.dumps({"refresh_token": refresh_token}).encode("utf-8")
+        written = self._sm_client.add_secret_version(
             request={"parent": self.secret_parent, "payload": {"data": payload}}
         )
+        # The new token is stored. Failing to tidy up must not fail the request.
+        try:
+            destroyed = self._destroy_old_versions(_secret_version_number(written.name))
+            if destroyed:
+                _log_secret_cleanup("INFO", "secret_versions_destroyed", count=destroyed)
+        except Exception as exc:
+            # Only the type: API error text can carry project and secret names.
+            _log_secret_cleanup("WARNING", "secret_cleanup_failed", error=type(exc).__name__)
+
+    def _destroy_old_versions(self, written: int) -> int:
+        """Destroy versions older than the kept ones and return how many.
+
+        Safe across instances: version numbers only grow, and a version goes
+        only when ``KEPT_SECRET_VERSIONS`` newer enabled versions exist. A
+        stale listing therefore destroys fewer versions, never more.
+        """
+        from google.api_core.exceptions import FailedPrecondition
+
+        started = time.monotonic()
+        listed = self._sm_client.list_secret_versions(
+            request={"parent": self.secret_parent, "filter": "state:ENABLED OR state:DISABLED"},
+            timeout=SECRET_CLEANUP_CALL_TIMEOUT_SEC,
+        )
+        # Compare numbers only: returned names use the project number.
+        active: dict[int, str] = {}
+        enabled: list[int] = []
+        for version in listed:
+            state = getattr(version.state, "name", version.state)
+            if state not in ("ENABLED", "DISABLED"):
+                continue
+            number = _secret_version_number(version.name)
+            active[number] = version.name
+            if state == "ENABLED":
+                enabled.append(number)
+        if len(enabled) < KEPT_SECRET_VERSIONS:
+            return 0
+
+        oldest_kept = sorted(enabled, reverse=True)[KEPT_SECRET_VERSIONS - 1]
+        # Never the version just written or a newer one, even if other
+        # instances wrote several versions in the meantime.
+        cutoff = min(oldest_kept, written)
+        doomed = sorted(number for number in active if number < cutoff)
+
+        destroyed = 0
+        for number in doomed[:MAX_SECRET_VERSIONS_DESTROYED_PER_WRITE]:
+            if time.monotonic() - started > SECRET_CLEANUP_BUDGET_SEC:
+                break
+            try:
+                self._sm_client.destroy_secret_version(
+                    request={"name": active[number]},
+                    timeout=SECRET_CLEANUP_CALL_TIMEOUT_SEC,
+                )
+            except FailedPrecondition:
+                continue  # Another instance destroyed it first.
+            destroyed += 1
+        return destroyed
 
     @property
     def has_token(self) -> bool:

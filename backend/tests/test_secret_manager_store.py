@@ -2,14 +2,26 @@
 
 from __future__ import annotations
 
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
+import httpx
 import pytest
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import FailedPrecondition, NotFound, PermissionDenied, ServiceUnavailable
+from google.cloud import secretmanager
 
 from ng_den.config import Settings
 from ng_den.main import build_token_store
-from ng_den.onedrive import FileTokenStore, SecretManagerTokenStore
+from ng_den.onedrive import (
+    MAX_SECRET_VERSIONS_DESTROYED_PER_WRITE,
+    FileTokenStore,
+    MicrosoftAuthService,
+    SecretManagerTokenStore,
+)
+
+State = secretmanager.SecretVersion.State
 
 
 class FakeSecretManagerClient:
@@ -17,6 +29,14 @@ class FakeSecretManagerClient:
 
     def __init__(self) -> None:
         self.versions: dict[str, list[bytes]] = {}
+        self.states: dict[int, State] = {}
+        self.destroyed: list[int] = []
+        self.lock = threading.RLock()
+        self.after_add = None
+        self.after_list = None
+        self.list_error: Exception | None = None
+        self.destroy_error: Exception | None = None
+        self.add_error: Exception | None = None
 
     def access_secret_version(self, *, request: dict):
         name: str = request["name"]
@@ -28,10 +48,72 @@ class FakeSecretManagerClient:
         return SimpleNamespace(payload=SimpleNamespace(data=history[-1]))
 
     def add_secret_version(self, *, request: dict):
+        if self.add_error:
+            raise self.add_error
         parent: str = request["parent"]
         data: bytes = request["payload"]["data"]
-        self.versions.setdefault(parent, []).append(data)
-        return SimpleNamespace(name=f"{parent}/versions/{len(self.versions[parent])}")
+        with self.lock:
+            self.versions.setdefault(parent, []).append(data)
+            number = len(self.versions[parent])
+            self.states[number] = State.ENABLED
+        if self.after_add:
+            hook, self.after_add = self.after_add, None
+            hook()
+        return self._version(number)
+
+    @staticmethod
+    def _name(number: int) -> str:
+        # Like the real API, answer with a project number instead of the id.
+        return f"projects/123/secrets/my-secret/versions/{number}"
+
+    def _version(self, number: int):
+        return secretmanager.SecretVersion(name=self._name(number), state=self.states[number])
+
+    def list_secret_versions(self, *, request: dict, timeout: float):
+        if self.list_error:
+            raise self.list_error
+        assert request["filter"] == "state:ENABLED OR state:DISABLED"
+        with self.lock:
+            # Unordered and unfiltered on purpose: the store must cope with both.
+            listed = [self._version(n) for n in sorted(self.states, key=str)]
+        if self.after_list:
+            hook, self.after_list = self.after_list, None
+            hook()
+        return iter(listed)
+
+    def destroy_secret_version(self, *, request: dict, timeout: float):
+        if self.destroy_error:
+            raise self.destroy_error
+        number = int(request["name"].rsplit("/", 1)[1])
+        with self.lock:
+            if self.states[number] == State.DESTROYED:
+                raise FailedPrecondition("SecretVersion.state is already DESTROYED.")
+            self.states[number] = State.DESTROYED
+            self.destroyed.append(number)
+        return self._version(number)
+
+    def enabled(self) -> list[int]:
+        with self.lock:
+            return sorted(n for n, state in self.states.items() if state == State.ENABLED)
+
+
+@pytest.fixture
+def fake() -> FakeSecretManagerClient:
+    return FakeSecretManagerClient()
+
+
+@pytest.fixture
+def store(fake) -> SecretManagerTokenStore:
+    return SecretManagerTokenStore("my-proj", "my-secret", client=fake)
+
+
+def _seed(fake: FakeSecretManagerClient, store: SecretManagerTokenStore, count: int) -> None:
+    for i in range(count):
+        fake.add_secret_version(request={"parent": store.secret_parent, "payload": {"data": f"seed-{i}".encode()}})
+
+
+def _events(capsys) -> list[dict]:
+    return [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
 
 
 def test_secret_manager_store_returns_none_when_missing():
@@ -87,3 +169,122 @@ def test_build_token_store_selects_backend():
     store = build_token_store(sm_settings)
     assert isinstance(store, SecretManagerTokenStore)
     assert store.secret_parent == "projects/my-proj/secrets/my-secret"
+
+
+def test_cleanup_keeps_the_newest_three_versions(fake, store):
+    for i in range(3):
+        store.save_refresh_token(f"refresh-{i}")
+    assert fake.enabled() == [1, 2, 3]
+
+    # Past version 9, so ordering by text would pick the wrong ones.
+    for i in range(9):
+        store.save_refresh_token(f"refresh-more-{i}")
+    assert fake.enabled() == [10, 11, 12]
+    assert fake.destroyed == list(range(1, 10))
+    assert store.load_refresh_token() == "refresh-more-8"
+
+
+def test_clear_also_cleans_up_and_stays_cleared(fake, store):
+    _seed(fake, store, 3)
+    store.clear()
+    assert fake.enabled() == [2, 3, 4]
+    assert store.load_refresh_token() is None
+
+
+def test_disabled_versions_do_not_count_as_kept(fake, store):
+    _seed(fake, store, 5)
+    fake.states[1] = State.DISABLED
+    fake.states[5] = State.DISABLED
+    store.save_refresh_token("refresh")  # version 6
+    assert fake.enabled() == [3, 4, 6]
+    assert fake.destroyed == [1, 2]
+
+
+def test_failed_write_destroys_nothing(fake, store):
+    _seed(fake, store, 5)
+    fake.add_error = ServiceUnavailable("down")
+    with pytest.raises(ServiceUnavailable):
+        store.save_refresh_token("refresh")
+    assert fake.destroyed == []
+
+
+def test_cleanup_spares_own_and_newer_versions_when_others_wrote_meanwhile(fake, store):
+    _seed(fake, store, 3)
+    # Other instances add 5 to 9 after this one wrote 4, and have not cleaned up.
+    fake.after_add = lambda: _seed(fake, store, 5)
+    store.save_refresh_token("refresh")
+    assert fake.enabled() == [4, 5, 6, 7, 8, 9]
+
+
+def test_cleanup_with_a_stale_listing_tolerates_another_instance(fake, store, capsys):
+    other = SecretManagerTokenStore("my-proj", "my-secret", client=fake)
+    _seed(fake, store, 4)
+    fake.after_list = lambda: other.save_refresh_token("from-other")
+    store.save_refresh_token("from-first")
+    assert fake.enabled() == [4, 5, 6]
+    assert sorted(fake.destroyed) == [1, 2, 3]
+    assert [e["event"] for e in _events(capsys)] == ["secret_versions_destroyed"]
+
+
+def test_parallel_writers_always_leave_the_newest_versions(fake, store, capsys):
+    _seed(fake, store, 3)
+
+    def write(worker: int) -> None:
+        mine = SecretManagerTokenStore("my-proj", "my-secret", client=fake)
+        for i in range(25):
+            mine.save_refresh_token(f"w{worker}-{i}")
+            assert len(fake.enabled()) >= 3
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(write, range(4)))
+
+    assert fake.enabled()[-3:] == [101, 102, 103]
+    assert "secret_cleanup_failed" not in capsys.readouterr().err
+    store.save_refresh_token("last")
+    assert fake.enabled() == [102, 103, 104]
+
+
+def test_backlog_is_removed_in_bounded_steps(fake, store):
+    limit = MAX_SECRET_VERSIONS_DESTROYED_PER_WRITE
+    _seed(fake, store, limit + 5)
+    store.save_refresh_token("one")
+    assert len(fake.destroyed) == limit
+    store.save_refresh_token("two")
+    assert fake.enabled() == [limit + 5, limit + 6, limit + 7]
+
+
+@pytest.mark.parametrize("failing", ["list_error", "destroy_error"])
+def test_cleanup_failure_is_logged_without_details(fake, store, capsys, failing):
+    _seed(fake, store, 3)
+    setattr(fake, failing, PermissionDenied(f"denied on {store.secret_parent}"))
+    store.save_refresh_token("refresh-secret-value")
+    assert store.load_refresh_token() == "refresh-secret-value"
+
+    err = capsys.readouterr().err
+    assert "my-secret" not in err and "refresh-secret-value" not in err
+    event = json.loads(err)
+    assert (event["severity"], event["event"], event["error"]) == (
+        "WARNING",
+        "secret_cleanup_failed",
+        "PermissionDenied",
+    )
+
+    # The next write catches up.
+    setattr(fake, failing, None)
+    store.save_refresh_token("next")
+    assert fake.enabled() == [3, 4, 5]
+
+
+async def test_token_refresh_succeeds_when_cleanup_fails(fake, store):
+    _seed(fake, store, 3)
+    fake.destroy_error = PermissionDenied("denied")
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            200, json={"access_token": "access", "refresh_token": "rotated", "expires_in": 3600}
+        )
+    )
+    settings = Settings(_env_file=None, ms_client_id="client", ms_client_secret="client-secret")
+    async with httpx.AsyncClient(transport=transport) as client:
+        auth = MicrosoftAuthService(settings, store, client)
+        assert await auth.get_access_token() == "access"
+    assert store.load_refresh_token() == "rotated"

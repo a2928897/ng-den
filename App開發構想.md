@@ -56,6 +56,7 @@
 > 50. **加快重複檢查（2026-12-29）**：歸檔前的重複檢查改用匯入狀態與 Catalog 比對，不再逐一讀取當月所有貼文；中斷後重試仍沿用同一個 Content ID（3.1.2）。
 > 51. **點圖片全螢幕檢視（2026-12-29）**：在圖片詳情頁點一下圖片就全螢幕顯示，再點一下結束，回到同一張圖與原本的捲動位置（8.16）。
 > 52. **文章長網址與表格不撐開頁面（2026-12-30）**：文章與圖片說明裡的長網址、長字串要在文章寬度內換行。表格最寬不超過文章寬度；內容仍較寬時，只在表格自己的區塊裡左右捲動。整頁不可因此左右捲動（8.3）。
+> 53. **自動清除舊的 OneDrive Refresh Token 版本（2026-12-30）**：Backend 每次把新的 Refresh Token 寫入 Secret Manager 成功後，銷毀較舊的版本，只保留最新 3 個啟用中的版本，避免版本累積產生費用。清除失敗不影響當次請求（9.1）。
 
 ## 核心定位
 
@@ -1195,6 +1196,14 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 
 本機密鑰只存在於擁有者本機檢出的 `backend/.env` 與 `backend/.onedrive-token.json`，不可提交或推送。Cloud Run 從 Google Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token，不讀這些本機檔。需要本機值的任務必須在本機進行；雲端 Agent 讀不到這些檔案。`backend/.env.example` 只列出變數名稱。需要本機路徑、應用程式識別或部署網址時，讀取本機 `backend/.env`，不要把實值寫回倉庫。AI 遵循專案規則 `.cursor/rules/local-secrets.mdc`。
 
+**Secret Manager 版本清理（2026-12-30）**：Backend 每次換發 Access Token，都會把新的 Refresh Token 存成 Secret Manager 的新版本。啟用與停用的版本都按存在時間計費，只有銷毀（destroy）的版本免費，因此：
+
+1. 新版本寫入成功後，Backend 保留最新 3 個啟用中的版本，並銷毀比這 3 個更舊的啟用或停用版本。中斷連線時寫入的空標記也照此處理。
+2. 這次清理不會銷毀剛寫入的版本或比它更新的版本。版本編號只會增加，只有在上方已有 3 個較新的啟用版本時才銷毀，所以多個執行個體同時清理也安全；已被其他執行個體銷毀的版本直接略過。
+3. 清理失敗只記錄警告事件 `secret_cleanup_failed` 與錯誤類型，不記錄 Token、專案或密鑰名稱，也不讓當次請求失敗。每次清理有數量與時間上限，沒清完的留到下次寫入。
+4. Cloud Run 執行身分只在這一個密鑰上取得列出與銷毀版本的權限（`roles/secretmanager.secretVersionManager`），不授予整個專案。
+5. 這個密鑰一律以 `latest` 讀取，任何服務都不可固定引用某個版本編號。
+
 ### 9.2 成員登入：平台自建帳號密碼
 
 **登入流程**
@@ -1406,7 +1415,7 @@ TypeScript Strict Mode、ESLint（angular-eslint）、Python Type Checking、Vit
 | AI Content Generation | 使用既有 Meta Muse / Grok |
 | RAG / Vector DB | 不部署 |
 
-**低成本不等於零成本**：Cloud Run 的請求、CPU、記憶體、對外流量，以及 Cloud Tasks、Secret Manager 等服務仍需依實際用量估算。圖片目前全經 Cloud Run 代理；家庭用量下流量仍可控，因此維持這條路徑。若之後流量明顯上升，再評估轉址至 Graph 預先授權下載網址，並繼續以多尺寸衍生圖減少傳輸量。內容直接寫入 OneDrive 後，資料路徑維持在既有 1TB 儲存與 Graph API 範圍內。
+**低成本不等於零成本**：Cloud Run 的請求、CPU、記憶體、對外流量，以及 Cloud Tasks、Secret Manager 等服務仍需依實際用量估算。Secret Manager 的舊 Refresh Token 版本由 Backend 自動銷毀（9.1）。圖片目前全經 Cloud Run 代理；家庭用量下流量仍可控，因此維持這條路徑。若之後流量明顯上升，再評估轉址至 Graph 預先授權下載網址，並繼續以多尺寸衍生圖減少傳輸量。內容直接寫入 OneDrive 後，資料路徑維持在既有 1TB 儲存與 Graph API 範圍內。
 
 ---
 
@@ -1489,6 +1498,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 管理者模式由「我的」頁齒輪進入，只有 owner 與 admin 看得到；先提供文章與圖片的標籤統計，之後再加入帳號維護等功能（2026-12-28）。
 - 在圖片詳情頁點一下圖片全螢幕顯示，再點一下結束；返回鍵與 Esc 也只結束全螢幕（2026-12-29）。
 - 文章與圖片說明的長網址在文章寬度內換行，表格過寬時只在表格區塊內左右捲動，整頁不左右捲動（2026-12-30）。
+- OneDrive Refresh Token 寫入 Secret Manager 成功後自動銷毀舊版本，保留最新 3 個啟用中的版本；清理失敗不影響請求（2026-12-30）。
 
 ### 已選定方向，但仍需技術驗證
 - Angular PWA 在 GitHub Pages 上的部署與深層連結

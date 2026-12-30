@@ -74,6 +74,8 @@ cp .env.example .env
 
 本機路徑、應用程式服務名稱、Cloud 專案、Cloud Run 服務名與網址，也只寫在 `backend/.env`，不要寫回倉庫。`backend/.env` 與 `backend/.onedrive-token.json` 不可提交。
 
+`ONEDRIVE_TOKEN_STORE` 設為 `secret_manager` 時，後端每次寫入新的 Refresh Token 後會銷毀舊版本，只保留最新 3 個。請只在該密鑰上授予執行身分 `roles/secretmanager.secretAccessor`、`roles/secretmanager.secretVersionAdder` 與 `roles/secretmanager.secretVersionManager`。缺少銷毀權限時後端照常運作，但舊版本會持續累積並產生費用。
+
 安裝依賴並啟動：
 
 ```bash
