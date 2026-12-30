@@ -1,6 +1,14 @@
 .markdown {
   max-width: 42rem;
   line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+/* Markdown HTML is inserted with innerHTML, so the table rule has to reach past encapsulation. */
+:host ::ng-deep .markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .markdown :is(h1, h2, h3) {
