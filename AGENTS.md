@@ -39,6 +39,16 @@
 - 使用者未要求時不要部署。
 - 部署後，本機檢出維持在 `main` 且與 `origin/main` 一致；未完成工作必須留在其分支時除外。
 
+## Secret Manager 版本上限
+
+- 適用於每一個會存入新版本的 Secret Manager 密鑰，不論由程式寫入或人工更換。
+- 每次成功存入新版本後，必須銷毀（destroy）較舊的版本，確保該密鑰最多只留最新 3 個版本。
+- 停用（disable）的版本仍會計費，只有銷毀的版本免費。不可用停用代替銷毀。
+- 程式寫入新版本一律使用 `backend/src/ng_den/secret_versions.py` 的 `add_secret_version`，不可直接呼叫 Secret Manager 新增版本。人工更換後也要手動銷毀多出的舊版本。
+- 多個執行個體同時寫入時，清理完成後仍須不超過 3 個。清理失敗只記錄警告，不可讓當次請求失敗。
+- 執行身分需要該密鑰的列出與銷毀權限（`roles/secretmanager.secretVersionManager`），只授予該密鑰，不授予整個專案。
+- 服務一律讀取 `latest`，不可固定引用某個版本編號，否則該版本被銷毀後服務會失敗。
+
 ## OneDrive
 
 - Microsoft 應用程式 ID 與服務名稱從 `backend/.env` 的 `MS_CLIENT_ID` 與 `MS_APP_SERVICE_NAME` 讀取。

@@ -24,6 +24,7 @@ from urllib.parse import quote
 import httpx
 
 from ng_den.request_timing import elapsed_ms, record_graph_download, record_graph_metadata
+from ng_den.secret_versions import add_secret_version
 
 GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
 SIMPLE_UPLOAD_LIMIT = 4 * 1024 * 1024
@@ -138,9 +139,12 @@ class SecretManagerTokenStore:
 
     Each ``save_refresh_token`` call adds a new secret version so rotated
     Microsoft refresh tokens survive Cloud Run restarts and redeploys.
-    The Cloud Run service account needs:
+    After a successful write, older versions are destroyed and at most the
+    newest three remain (see ``ng_den.secret_versions``).
+    The Cloud Run service account needs, on this one secret only:
     - ``roles/secretmanager.secretAccessor`` (read ``versions/latest``)
     - ``roles/secretmanager.secretVersionAdder`` (write new version on rotation)
+    - ``roles/secretmanager.secretVersionManager`` (list and destroy old versions)
     """
 
     def __init__(
@@ -197,17 +201,15 @@ class SecretManagerTokenStore:
         return None
 
     def save_refresh_token(self, refresh_token: str) -> None:
-        payload = json.dumps({"refresh_token": refresh_token}).encode("utf-8")
-        self._sm_client.add_secret_version(
-            request={"parent": self.secret_parent, "payload": {"data": payload}}
-        )
+        self._add_version(refresh_token)
 
     def clear(self) -> None:
         # Secret Manager rejects empty payloads; write an explicit null marker.
-        payload = json.dumps({"refresh_token": None}).encode("utf-8")
-        self._sm_client.add_secret_version(
-            request={"parent": self.secret_parent, "payload": {"data": payload}}
-        )
+        self._add_version(None)
+
+    def _add_version(self, refresh_token: str | None) -> None:
+        payload = json.dumps({"refresh_token": refresh_token}).encode("utf-8")
+        add_secret_version(self._sm_client, self.secret_parent, payload)
 
     @property
     def has_token(self) -> bool:
