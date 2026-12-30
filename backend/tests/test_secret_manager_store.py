@@ -14,12 +14,8 @@ from google.cloud import secretmanager
 
 from ng_den.config import Settings
 from ng_den.main import build_token_store
-from ng_den.onedrive import (
-    MAX_SECRET_VERSIONS_DESTROYED_PER_WRITE,
-    FileTokenStore,
-    MicrosoftAuthService,
-    SecretManagerTokenStore,
-)
+from ng_den.onedrive import FileTokenStore, MicrosoftAuthService, SecretManagerTokenStore
+from ng_den.secret_versions import MAX_SECRET_VERSIONS, add_secret_version
 
 State = secretmanager.SecretVersion.State
 
@@ -191,13 +187,21 @@ def test_clear_also_cleans_up_and_stays_cleared(fake, store):
     assert store.load_refresh_token() is None
 
 
-def test_disabled_versions_do_not_count_as_kept(fake, store):
+def test_disabled_versions_are_destroyed_too(fake, store):
+    # Disabled versions are still billed and count toward the limit.
     _seed(fake, store, 5)
     fake.states[1] = State.DISABLED
     fake.states[5] = State.DISABLED
     store.save_refresh_token("refresh")  # version 6
     assert fake.enabled() == [3, 4, 6]
-    assert fake.destroyed == [1, 2]
+    assert State.DISABLED not in fake.states.values()
+
+
+def test_any_secret_can_use_the_shared_writer(fake):
+    for i in range(5):
+        add_secret_version(fake, "projects/my-proj/secrets/my-secret", f"value-{i}".encode())
+    assert MAX_SECRET_VERSIONS == 3
+    assert fake.enabled() == [3, 4, 5]
 
 
 def test_failed_write_destroys_nothing(fake, store):
@@ -208,12 +212,22 @@ def test_failed_write_destroys_nothing(fake, store):
     assert fake.destroyed == []
 
 
-def test_cleanup_spares_own_and_newer_versions_when_others_wrote_meanwhile(fake, store):
+@pytest.mark.parametrize("newer", [1, 2, 3, 5])
+def test_limit_holds_when_others_wrote_before_this_cleanup(fake, store, newer):
     _seed(fake, store, 3)
-    # Other instances add 5 to 9 after this one wrote 4, and have not cleaned up.
-    fake.after_add = lambda: _seed(fake, store, 5)
+    # Other instances write after this one wrote version 4 and have not
+    # cleaned up, for example because their own cleanup failed.
+    fake.after_add = lambda: _seed(fake, store, newer)
     store.save_refresh_token("refresh")
-    assert fake.enabled() == [4, 5, 6, 7, 8, 9]
+    assert fake.enabled() == [2 + newer, 3 + newer, 4 + newer]
+
+
+def test_new_version_counts_even_if_the_listing_misses_it(fake, store):
+    _seed(fake, store, 3)
+    listed = fake.list_secret_versions
+    fake.list_secret_versions = lambda **kw: [v for v in listed(**kw) if not v.name.endswith("/4")]
+    store.save_refresh_token("refresh")
+    assert fake.enabled() == [2, 3, 4]
 
 
 def test_cleanup_with_a_stale_listing_tolerates_another_instance(fake, store, capsys):
@@ -238,19 +252,14 @@ def test_parallel_writers_always_leave_the_newest_versions(fake, store, capsys):
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(write, range(4)))
 
-    assert fake.enabled()[-3:] == [101, 102, 103]
+    assert fake.enabled() == [101, 102, 103]
     assert "secret_cleanup_failed" not in capsys.readouterr().err
-    store.save_refresh_token("last")
-    assert fake.enabled() == [102, 103, 104]
 
 
-def test_backlog_is_removed_in_bounded_steps(fake, store):
-    limit = MAX_SECRET_VERSIONS_DESTROYED_PER_WRITE
-    _seed(fake, store, limit + 5)
+def test_a_backlog_is_removed_in_one_pass(fake, store):
+    _seed(fake, store, 40)
     store.save_refresh_token("one")
-    assert len(fake.destroyed) == limit
-    store.save_refresh_token("two")
-    assert fake.enabled() == [limit + 5, limit + 6, limit + 7]
+    assert fake.enabled() == [39, 40, 41]
 
 
 @pytest.mark.parametrize("failing", ["list_error", "destroy_error"])
