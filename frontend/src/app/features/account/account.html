@@ -20,6 +20,31 @@
       <p>角色：{{ member.role }}</p>
     </div>
   }
+  <section class="setting" aria-labelledby="auto-scroll-heading">
+    <h2 id="auto-scroll-heading">文章自動捲動速度</h2>
+    <div
+      class="levels"
+      role="radiogroup"
+      aria-labelledby="auto-scroll-heading"
+      aria-describedby="auto-scroll-hint"
+    >
+      @for (level of autoScroll.levels; track level.id) {
+        <label class="level">
+          <input
+            type="radio"
+            name="auto-scroll-speed"
+            [value]="level.id"
+            [checked]="autoScroll.level().id === level.id"
+            (change)="autoScroll.choose(level.id)"
+          />
+          <span>{{ level.label }}</span>
+        </label>
+      }
+    </div>
+    <p id="auto-scroll-hint" class="hint">
+      在文章頁右下角點「自動捲動」開始。速度只保存在這台裝置。
+    </p>
+  </section>
   <dl class="version">
     <div>
       <dt>版本</dt>

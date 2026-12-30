@@ -1,0 +1,13 @@
+@if (scrollable()) {
+  <button
+    type="button"
+    class="toggle"
+    [class.running]="running()"
+    [class.above-nav]="layout.compact()"
+    [attr.aria-disabled]="unavailable() ? 'true' : null"
+    (click)="toggle()"
+  >
+    <span class="material-symbols-outlined" aria-hidden="true">{{ icon() }}</span>
+    <span>{{ label() }}</span>
+  </button>
+}

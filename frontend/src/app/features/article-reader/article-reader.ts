@@ -6,10 +6,11 @@ import { ArticleDetail } from '../../core/models';
 import { InteractionPanel } from '../../shared/interaction-panel/interaction-panel';
 import { MarkdownView } from '../../shared/markdown-view/markdown-view';
 import { PageStatus } from '../../shared/page-status/page-status';
+import { AutoScroll } from './auto-scroll/auto-scroll';
 
 @Component({
   selector: 'app-article-reader',
-  imports: [RouterLink, InteractionPanel, MarkdownView, PageStatus],
+  imports: [RouterLink, InteractionPanel, MarkdownView, PageStatus, AutoScroll],
   templateUrl: './article-reader.html',
   styleUrl: './article-reader.scss',
 })
