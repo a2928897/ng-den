@@ -1,4 +1,7 @@
-<article>
+@if (!loading() && article()) {
+  <app-auto-scroll [content]="page" />
+}
+<article #page [class.with-auto-scroll]="!loading() && article()">
   <p><a routerLink="/articles">返回文章列表</a></p>
   <app-page-status [loading]="loading()" [error]="error()" (retry)="reload()" />
   @if (!loading() && article(); as current) {
