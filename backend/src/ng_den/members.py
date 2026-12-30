@@ -17,7 +17,7 @@ from ng_den.family_auth import (
     verify_password,
 )
 from ng_den.ids import new_id
-from ng_den.json_store import load_json, load_json_record, save_json
+from ng_den.json_store import load_json, load_json_record, read_json, save_json
 from ng_den.onedrive import ConflictError, OneDriveAdapter
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
@@ -61,16 +61,17 @@ class MemberStore:
         self.cache_ttl = cache_ttl
         self._members: dict[str, Any] | None = None
         self._credentials: dict[str, Any] | None = None
-        self._members_etag: str | None = None
         self._credentials_etag: str | None = None
-        self._members_item_id: str | None = None
         self._credentials_item_id: str | None = None
         self._loaded_at = 0.0
+        self._loading: asyncio.Task[tuple[dict[str, Any], dict[str, Any]]] | None = None
 
     def invalidate(self) -> None:
         self._members = None
         self._credentials = None
         self._loaded_at = 0.0
+        # A load that began before this may hold old data.
+        self._loading = None
 
     def cache_is_fresh(self) -> bool:
         return (
@@ -80,14 +81,12 @@ class MemberStore:
         )
 
     async def members_doc(self) -> dict[str, Any]:
-        await self._ensure_cache()
-        assert self._members is not None
-        return self._members
+        members, _ = await self._ensure_cache()
+        return members
 
     async def credentials_doc(self) -> dict[str, Any]:
-        await self._ensure_cache()
-        assert self._credentials is not None
-        return self._credentials
+        _, credentials = await self._ensure_cache()
+        return credentials
 
     async def list_members(self) -> list[dict[str, Any]]:
         doc = await self.members_doc()
@@ -311,40 +310,37 @@ class MemberStore:
             raise AuthError(404, "member not found")
         return member
 
-    async def _ensure_cache(self) -> None:
-        if (
-            self._members is not None
-            and self._credentials is not None
-            and (self.cache_ttl <= 0 or time.monotonic() - self._loaded_at <= self.cache_ttl)
-        ):
-            return
-        (members, members_etag, members_id), (credentials, credentials_etag, credentials_id) = (
-            await asyncio.gather(
-                load_json_record(
-                    self.adapter,
-                    self.members_path,
-                    _empty_members(),
-                    item_id=self._members_item_id,
-                    etag=self._members_etag,
-                ),
-                load_json_record(
-                    self.adapter,
-                    self.credentials_path,
-                    _empty_credentials(),
-                    item_id=self._credentials_item_id,
-                    etag=self._credentials_etag,
-                ),
-            )
+    async def _ensure_cache(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        if self._members is not None and self._credentials is not None and self.cache_is_fresh():
+            return self._members, self._credentials
+        loop = asyncio.get_running_loop()
+        task = self._loading
+        # Concurrent callers share one load.
+        if task is None or task.done() or task.get_loop() is not loop:
+            task = loop.create_task(self._load_cache())
+            task.add_done_callback(self._load_done)
+            self._loading = task
+        return await asyncio.shield(task)
+
+    def _load_done(self, task: asyncio.Task[tuple[dict[str, Any], dict[str, Any]]]) -> None:
+        if self._loading is task:
+            self._loading = None
+        if not task.cancelled():
+            task.exception()  # Mark retrieved even if every caller left.
+
+    async def _load_cache(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        # Read-only: writes look up their own eTag first.
+        members_raw, credentials_raw = await asyncio.gather(
+            read_json(self.adapter, self.members_path, _empty_members()),
+            read_json(self.adapter, self.credentials_path, _empty_credentials()),
         )
-        self._members = _normalize_members(members)
-        self._credentials = _normalize_credentials(credentials)
-        self._members_etag = members_etag
-        self._credentials_etag = credentials_etag
-        if members_id:
-            self._members_item_id = members_id
-        if credentials_id:
-            self._credentials_item_id = credentials_id
-        self._loaded_at = time.monotonic()
+        members = _normalize_members(members_raw)
+        credentials = _normalize_credentials(credentials_raw)
+        if self._loading is asyncio.current_task():
+            self._members = members
+            self._credentials = credentials
+            self._loaded_at = time.monotonic()
+        return members, credentials
 
     async def _load_members_fresh(self) -> dict[str, Any]:
         self.invalidate()
@@ -398,6 +394,7 @@ class MemberStore:
                     if_match=etag,
                     ensure_parent=False,
                 )
+                self._loading = None
                 self._credentials = doc
                 self._credentials_etag = saved.e_tag or etag
                 if saved.id:

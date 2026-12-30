@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     onedrive_token_file: Path = Path(".onedrive-token.json")
     gcp_project_id: str = ""
     gcp_refresh_token_secret_id: str = ""
+    # Store a rotated refresh token only when the stored one is at least this
+    # old. Microsoft keeps used refresh tokens valid for 90 days. 0 stores
+    # every rotation. Capped at 30 days to keep a wide margin.
+    onedrive_token_rotate_sec: float = Field(default=7 * 24 * 3600, ge=0, le=30 * 24 * 3600)
 
     # Service surface:
     # - "full": family reader + ingest + owner routes (local dev / private Cloud Run)

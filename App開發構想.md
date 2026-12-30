@@ -60,6 +60,7 @@
 > 54. **Secret Manager 每個密鑰只留最新 1 個版本（2026-12-30）**：第 53 項的上限由 3 個改為 1 個，其餘規則不變。Microsoft 不會讓用過的 Refresh Token 失效，所以兩個服務同時換發也安全；舊版本也救不回被撤銷的授權。人工更換密鑰時，先確認新值可用再銷毀舊版本（9.1）。
 > 55. **文章自動捲動（2026-12-30）**：文章閱讀頁右下角有懸浮按鈕，點一下開始自動往下捲動，再點一下停止。速度只能在「我的」頁調整，並保存在這台裝置（8.17）。
 > 56. **「我的」頁重新整理按鈕（2026-12-30）**：「我的」頁標題右側、管理者齒輪左邊新增重新整理圖示，所有角色都能使用。按下後檢查新內容與 App 新版本（8.18）。
+> 57. **縮短換發登入 Token 的等待（2026-12-30）**：Backend 同時讀取三個登入相關檔案，只讀不寫時直接依路徑下載；同一執行個體同時只向 Microsoft 換發一次；新的 OneDrive Refresh Token 每 7 天才存回一次；`POST /api/v1/auth/refresh` 也輸出分段耗時（8.12、9.1）。
 
 ## 核心定位
 
@@ -1119,7 +1120,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 
 點封面進入該組。組內圖片可左右滑動，也可用上一張／下一張按鈕或方向鍵翻頁，行為接近輪播。手機是主要畫面；平板直向與桌面也必須可用。預設深色與思源黑體維持不變。
 
-打開一組圖片應在 3 秒內完成，讓封面與檢視畫面可以開始閱讀。Backend 對 `POST /api/v1/auth/login`、Catalog、`GET /api/v1/images/{content_id}` 與 `GET /api/v1/media/{content_id}/{variant}` 輸出結構化耗時，用來找出這 3 秒花在登入、Catalog 重讀、Graph metadata、Graph 下載或其他階段。
+打開一組圖片應在 3 秒內完成，讓封面與檢視畫面可以開始閱讀。Backend 對 `POST /api/v1/auth/login`、`POST /api/v1/auth/refresh`、Catalog、`GET /api/v1/images/{content_id}` 與 `GET /api/v1/media/{content_id}/{variant}` 輸出結構化耗時，用來找出這 3 秒花在登入、Catalog 重讀、Graph metadata、Graph 下載或其他階段。耗時紀錄也包含等待 OneDrive Access Token 的時間，以及讀取、換發、存回 Refresh Token 各階段的時間。
 
 同一 Backend 執行個體上，圖片詳情與媒體讀取重用已經讀過的 Catalog JSON，不再每次向 OneDrive 下載整份 Catalog。Catalog 的 HTTP 讀取仍向 OneDrive 取得目前檔案，讓閱讀器同步能看到變更；這次讀取若需要下載，仍使用已保存的 item id。執行個體上的重用只保留有限時間；過期後下一次詳情或媒體讀取會再讀 Catalog，因此之後的 Catalog 變更仍會變得可見，不會永遠停留在舊目錄。分段耗時紀錄維持原有欄位，方便之後部署比較。
 
@@ -1127,7 +1128,7 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 
 登入或換發 Token 成功後，閱讀器立即開始讀 Catalog。同一分區的 `manifest.json` 只讀一次，再讀該分區需要的年度檔。首頁在圖片 Catalog 就緒後先顯示最近圖片，不必等文章 Catalog。圖片清單同樣在圖片 Catalog 就緒後顯示。
 
-成功登入時，若該成員失敗次數已是 0 且沒有鎖定，Backend 不再重寫 `credentials.json`。同一執行個體記住 members、credentials 與 refresh sessions 的 item id，之後下載這些檔時不再每次先查路徑。寫入既有的 credentials 或 sessions 時，不再先確認資料夾是否存在。
+成功登入時，若該成員失敗次數已是 0 且沒有鎖定，Backend 不再重寫 `credentials.json`。只讀不寫時（確認登入狀態、讀取成員與帳密），這三個檔案直接依路徑下載內容，不先查 metadata；`POST /api/v1/auth/refresh` 驗過簽章後同時讀取三個檔案，同時進來的請求共用同一次成員資料讀取。要寫回時仍先取得 eTag 並以 If-Match 寫入，同一執行個體會記住已寫過的 credentials 與 refresh sessions 的 item id。寫入既有的 credentials 或 sessions 時，不再先確認資料夾是否存在。
 
 再次打開同一張圖或同一組圖時，若該圖片詳情已在目前工作階段的記憶體快取中，閱讀器立即顯示檢視畫面，不再顯示載入狀態。重新整理或重新開啟 App 後，改從裝置快取讀取，內容沒有變更就不再向 Backend 請求。第一次打開且尚無快取時，仍可顯示載入。顯示圖檔可沿用已取得的物件網址。權限仍由 Backend 判斷。組圖合併只使用目前登入成員本來就能看到的 Catalog 項目；成員不可因為某張圖與自己可見的圖同屬一組，就取得另一位成員的私人圖片。每一張圖與每一個媒體請求仍依 `visibility` 與 `ownerMemberId` 檢查。
 
@@ -1220,7 +1221,14 @@ IndexedDB 存取建議使用輕量封裝（例如 `idb`），並以 `navigator.s
 
 本機密鑰只存在於擁有者本機檢出的 `backend/.env` 與 `backend/.onedrive-token.json`，不可提交或推送。Cloud Run 從 Google Secret Manager 讀取 Microsoft Client Secret 與 OneDrive Refresh Token，不讀這些本機檔。需要本機值的任務必須在本機進行；雲端 Agent 讀不到這些檔案。`backend/.env.example` 只列出變數名稱。需要本機路徑、應用程式識別或部署網址時，讀取本機 `backend/.env`，不要把實值寫回倉庫。AI 遵循專案規則 `.cursor/rules/local-secrets.mdc`。
 
-**Secret Manager 版本上限（2026-12-30）**：Backend 每次換發 Access Token，都會把新的 Refresh Token 存成 Secret Manager 的新版本。啟用與停用的版本都按存在時間計費，只有銷毀（destroy）的版本免費。以下規則適用於每一個會存入新版本的 Secret Manager 密鑰，並寫入 `AGENTS.md` 作為開發規範：
+**Refresh Token 存回頻率（2026-12-30）**：Microsoft 每次換發 Access Token 都會給一個新的 Refresh Token，但用過的舊 Token 仍然有效，後端這類機密用戶端的效期是 90 天。寫入 Secret Manager 並清理舊版本約需 2 秒多，因此：
+
+- Backend 把存入時間和 Refresh Token 存在同一份內容裡。已保存的 Token 滿 7 天，才在下一次換發時存回新的；沒有存入時間或時間不合理時立即存回。擁有者重新登入 OneDrive 時一律存入。
+- 間隔由 `ONEDRIVE_TOKEN_ROTATE_SEC` 設定，上限 30 天，設為 0 則每次都存。
+- 同一執行個體上同時需要 Access Token 的請求共用同一次換發。存取 Secret Manager 不佔住事件迴圈。換發途中若擁有者中斷連線或重新登入，這次換發的結果不會覆蓋新的狀態。
+- 若清理舊版本失敗，要等到下一次存回才會補清。
+
+**Secret Manager 版本上限（2026-12-30）**：Backend 存回新的 Refresh Token 時，會存成 Secret Manager 的新版本。啟用與停用的版本都按存在時間計費，只有銷毀（destroy）的版本免費。以下規則適用於每一個會存入新版本的 Secret Manager 密鑰，並寫入 `AGENTS.md` 作為開發規範：
 
 1. 每次成功存入新版本後，銷毀所有較舊的版本，只留最新 1 個啟用中的版本。停用的版本仍計費，一併銷毀。中斷 OneDrive 連線時寫入的空標記也照此處理；人工更換密鑰時，先確認服務用新值運作正常，再銷毀所有舊版本。
 2. 程式一律透過 `backend/src/ng_den/secret_versions.py` 的 `add_secret_version` 寫入新版本。
@@ -1528,6 +1536,7 @@ Phase 2 一開始就要建立流暢體驗的基礎（Local-first 資料層、Vie
 - 任何 Secret Manager 密鑰每次成功存入新版本後都銷毀舊版本，只留最新 1 個（原為 3 個）；停用仍計費。Backend 自動執行，清理失敗不影響請求（2026-12-30）。
 - 文章閱讀頁右下角的懸浮按鈕可開始與停止自動捲動；速度只在「我的」頁調整，保存在這台裝置（2026-12-30）。
 - 「我的」頁齒輪左邊的重新整理圖示供所有角色手動檢查新內容與 App 新版本（2026-12-30）。
+- 換發登入 Token 時同時讀取三個登入相關檔案；同一執行個體共用同一次 OneDrive Token 換發，新的 Refresh Token 每 7 天存回一次（2026-12-30）。
 
 ### 已選定方向，但仍需技術驗證
 - Angular PWA 在 GitHub Pages 上的部署與深層連結

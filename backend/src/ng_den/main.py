@@ -402,8 +402,7 @@ def create_app(
     @app.post("/api/v1/auth/onedrive/disconnect")
     async def disconnect(request: Request) -> dict:
         _require_owner(settings, request)
-        store.clear()
-        auth._access_token = None
+        await auth.disconnect()
         return {"connected": False}
 
     # -- owner OneDrive status / inbox sync -------------------------------
