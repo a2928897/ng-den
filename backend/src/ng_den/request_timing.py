@@ -13,7 +13,7 @@ import time
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 TAIPEI_TZ = timezone(timedelta(hours=8))
 PROCESS_STARTED_AT = datetime.now(TAIPEI_TZ).isoformat()
@@ -43,6 +43,13 @@ class RequestTiming:
     graph_download_ms: float = 0.0
     graph_download_bytes: int = 0
     transcode_ms: float = 0.0
+    # Waiting for a Microsoft access token. The stages are filled in only on
+    # the request that started the refresh; concurrent requests share it.
+    onedrive_token_ms: float = 0.0
+    onedrive_token_load_ms: float = 0.0
+    onedrive_token_exchange_ms: float = 0.0
+    onedrive_token_save_ms: float = 0.0
+    onedrive_token_saved: bool = False
     process_started_at: str = field(default_factory=lambda: PROCESS_STARTED_AT)
 
     def add_auth(self, elapsed_ms: float, cache_hit: bool | None) -> None:
@@ -85,6 +92,11 @@ class RequestTiming:
             "graph_download_ms": self.graph_download_ms,
             "graph_download_bytes": self.graph_download_bytes,
             "transcode_ms": self.transcode_ms,
+            "onedrive_token_ms": self.onedrive_token_ms,
+            "onedrive_token_load_ms": self.onedrive_token_load_ms,
+            "onedrive_token_exchange_ms": self.onedrive_token_exchange_ms,
+            "onedrive_token_save_ms": self.onedrive_token_save_ms,
+            "onedrive_token_saved": self.onedrive_token_saved,
             "content_id": self.content_id,
             "variant": self.variant,
             "order": self.order,
@@ -105,7 +117,7 @@ def reset_timing(token: Token[RequestTiming | None]) -> None:
 
 
 def should_time_request(method: str, path: str) -> bool:
-    if method == "POST" and path == "/api/v1/auth/login":
+    if method == "POST" and path in ("/api/v1/auth/login", "/api/v1/auth/refresh"):
         return True
     if method != "GET":
         return False
@@ -174,6 +186,26 @@ def record_graph_download(elapsed_ms: float, byte_count: int) -> None:
     timing = current_timing()
     if timing is not None:
         timing.add_graph_download(elapsed_ms, byte_count)
+
+
+def record_onedrive_token_wait(waited_ms: float) -> None:
+    timing = current_timing()
+    if timing is not None:
+        # Parallel reads in one request wait on the same refresh.
+        timing.onedrive_token_ms = max(timing.onedrive_token_ms, round(waited_ms, 3))
+
+
+def record_onedrive_token_stage(stage: Literal["load", "exchange", "save"], stage_ms: float) -> None:
+    timing = current_timing()
+    if timing is None:
+        return
+    if stage == "load":
+        timing.onedrive_token_load_ms = round(stage_ms, 3)
+    elif stage == "exchange":
+        timing.onedrive_token_exchange_ms = round(stage_ms, 3)
+    else:
+        timing.onedrive_token_save_ms = round(stage_ms, 3)
+        timing.onedrive_token_saved = True
 
 
 def elapsed_ms(started: float) -> float:

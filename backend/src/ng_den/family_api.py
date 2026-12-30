@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import time
 from collections import defaultdict, deque
@@ -234,40 +235,60 @@ def build_family_router(
 
     @router.post("/api/v1/auth/refresh")
     async def refresh(body: RefreshBody) -> dict:
-        secret = require_secret()
+        started = time.perf_counter()
+        cache_hit: bool | None = None
         try:
-            payload = decode_token(secret, body.refreshToken, "refresh")
-        except AuthError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-        jti = payload.get("jti")
-        user_id = str(payload["sub"])
-        if not isinstance(jti, str) or not await sessions.is_active(jti, user_id):
-            raise HTTPException(status_code=401, detail="無效的登入狀態")
-        member = await members.find_by_id(user_id)
-        credential = await members.credential_for(user_id)
-        if (
-            member is None
-            or credential is None
-            or member.get("status") != "active"
-            or int(credential.get("tokenVersion") or 0) != int(payload.get("tokenVersion") or -1)
-        ):
-            raise HTTPException(status_code=401, detail="無效的登入狀態")
-        access = issue_token(
-            secret,
-            user_id=user_id,
-            role=str(member.get("role") or "member"),
-            token_version=int(credential.get("tokenVersion") or 1),
-            token_type="access",
-            ttl_sec=settings.jwt_access_ttl_sec,
-        )
-        return {
-            "accessToken": access,
-            "refreshToken": body.refreshToken,
-            "tokenType": "Bearer",
-            "expiresIn": settings.jwt_access_ttl_sec,
-            "mustChangePassword": bool(credential.get("mustChangePassword")),
-            "member": me_payload(member, credential),
-        }
+            secret = require_secret()
+            try:
+                payload = decode_token(secret, body.refreshToken, "refresh")
+            except AuthError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+            jti = payload.get("jti")
+            user_id = str(payload["sub"])
+            if not isinstance(jti, str):
+                raise HTTPException(status_code=401, detail="無效的登入狀態")
+            cache_hit = members.cache_is_fresh()
+
+            async def member_and_credential() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+                return await members.find_by_id(user_id), await members.credential_for(user_id)
+
+            # The token signature is already verified, so read everything at once.
+            active, found = await asyncio.gather(
+                sessions.is_active(jti, user_id), member_and_credential(), return_exceptions=True
+            )
+            # An ended session is still a 401 even if the member lookup failed.
+            if isinstance(active, BaseException):
+                raise active
+            if not active:
+                raise HTTPException(status_code=401, detail="無效的登入狀態")
+            if isinstance(found, BaseException):
+                raise found
+            member, credential = found
+            if (
+                member is None
+                or credential is None
+                or member.get("status") != "active"
+                or int(credential.get("tokenVersion") or 0) != int(payload.get("tokenVersion") or -1)
+            ):
+                raise HTTPException(status_code=401, detail="無效的登入狀態")
+            access = issue_token(
+                secret,
+                user_id=user_id,
+                role=str(member.get("role") or "member"),
+                token_version=int(credential.get("tokenVersion") or 1),
+                token_type="access",
+                ttl_sec=settings.jwt_access_ttl_sec,
+            )
+            return {
+                "accessToken": access,
+                "refreshToken": body.refreshToken,
+                "tokenType": "Bearer",
+                "expiresIn": settings.jwt_access_ttl_sec,
+                "mustChangePassword": bool(credential.get("mustChangePassword")),
+                "member": me_payload(member, credential),
+            }
+        finally:
+            record_auth(elapsed_ms(started), cache_hit)
 
     @router.post("/api/v1/auth/logout")
     async def logout(

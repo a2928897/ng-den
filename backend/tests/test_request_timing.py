@@ -146,3 +146,30 @@ async def test_request_timing_lines_cover_reader_opens_and_hide_secrets(
     combined = captured.out + captured.err
     _assert_safe(combined, tokens)
     assert MEMBER_PASSWORD not in combined
+
+
+def test_refresh_timing_shows_token_stages(settings, token_store, capsys):
+    graph = FakeFamilyGraph()
+    _seed_users(graph)
+    with _client(settings, token_store, graph) as client:
+        tokens = _login(client, "member", MEMBER_PASSWORD)
+    body = {"refreshToken": tokens["refreshToken"]}
+
+    with _client(settings.model_copy(update={"onedrive_token_rotate_sec": 0}), token_store, graph) as client:
+        capsys.readouterr()
+        assert client.post("/api/v1/auth/refresh", json=body).status_code == 200
+        assert client.post("/api/v1/auth/refresh", json=body).status_code == 200
+        assert client.post("/api/v1/auth/refresh", json={"refreshToken": "bad"}).status_code == 401
+        captured = capsys.readouterr()
+
+    first, second, rejected = _timing_lines(captured.out)
+    assert first["path"] == "/api/v1/auth/refresh"
+    assert first["member_cache_hit"] is False
+    assert first["onedrive_token_saved"] is True
+    assert first["graph_metadata_ms"] == 0
+    assert first["graph_download_bytes"] > 0
+    assert second["member_cache_hit"] is True
+    assert second["onedrive_token_ms"] == 0
+    assert second["onedrive_token_saved"] is False
+    assert rejected["status"] == 401
+    _assert_safe(captured.out + captured.err, tokens)

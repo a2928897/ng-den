@@ -74,6 +74,8 @@ cp .env.example .env
 
 本機路徑、應用程式服務名稱、Cloud 專案、Cloud Run 服務名與網址，也只寫在 `backend/.env`，不要寫回倉庫。`backend/.env` 與 `backend/.onedrive-token.json` 不可提交。
 
+後端只在已保存的 OneDrive Refresh Token 滿 7 天後，才把換發得到的新 Token 存回去。間隔可用 `ONEDRIVE_TOKEN_ROTATE_SEC` 調整（秒，最多 30 天，0 表示每次都存）。
+
 `ONEDRIVE_TOKEN_STORE` 設為 `secret_manager` 時，後端每次寫入新的 Refresh Token 後會銷毀所有舊版本，只保留最新 1 個。請只在該密鑰上授予執行身分 `roles/secretmanager.secretAccessor`、`roles/secretmanager.secretVersionAdder` 與 `roles/secretmanager.secretVersionManager`。缺少銷毀權限時後端照常運作，但舊版本會持續累積並產生費用。
 
 安裝依賴並啟動：

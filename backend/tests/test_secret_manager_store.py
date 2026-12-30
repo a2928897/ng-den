@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -15,7 +16,13 @@ from google.cloud import secretmanager
 
 from ng_den.config import Settings
 from ng_den.main import build_token_store
-from ng_den.onedrive import FileTokenStore, MicrosoftAuthService, SecretManagerTokenStore
+from ng_den.onedrive import (
+    FileTokenStore,
+    MicrosoftAuthService,
+    NotAuthorizedError,
+    OneDriveError,
+    SecretManagerTokenStore,
+)
 from ng_den.secret_versions import MAX_SECRET_VERSIONS, add_secret_version
 
 State = secretmanager.SecretVersion.State
@@ -326,7 +333,9 @@ async def test_overlapping_refreshes_from_two_services_both_succeed(fake, store)
             200, json={"access_token": f"access-{mine}", "refresh_token": f"rotated-{mine}", "expires_in": 3600}
         )
 
-    settings = Settings(_env_file=None, ms_client_id="client", ms_client_secret="client-secret")
+    settings = Settings(
+        _env_file=None, ms_client_id="client", ms_client_secret="client-secret", onedrive_token_rotate_sec=0
+    )
     async with httpx.AsyncClient(transport=httpx.MockTransport(exchange)) as client:
 
         async def refresh(token_store) -> str:
@@ -340,3 +349,156 @@ async def test_overlapping_refreshes_from_two_services_both_succeed(fake, store)
     assert all("refresh_token=shared" in body for body in seen)
     assert fake.enabled() == [3]
     assert store.load_refresh_token() == "rotated-2"
+
+
+DAY = 24 * 3600
+
+
+def _seed_saved(fake, store, **fields) -> None:
+    data = json.dumps({"refresh_token": "stored", **fields}).encode()
+    fake.add_secret_version(request={"parent": store.secret_parent, "payload": {"data": data}})
+
+
+def _rotating(calls: list[str] | None = None, status: int = 200) -> httpx.AsyncClient:
+    async def exchange(request: httpx.Request) -> httpx.Response:
+        if calls is not None:
+            calls.append(request.content.decode())
+        await asyncio.sleep(0.01)
+        if status != 200:
+            return httpx.Response(status, json={"error": "invalid_grant"})
+        return httpx.Response(200, json={"access_token": "access", "refresh_token": "rotated", "expires_in": 3600})
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(exchange))
+
+
+def _auth(store, client, **overrides) -> MicrosoftAuthService:
+    settings = Settings(_env_file=None, ms_client_id="client", ms_client_secret="client-secret", **overrides)
+    return MicrosoftAuthService(settings, store, client)
+
+
+def test_saved_token_records_when_it_was_saved(store, tmp_path):
+    for target in (store, FileTokenStore(tmp_path / "token.json")):
+        target.save_refresh_token("secret-value")
+        stored = target.load_stored_token()
+        assert stored.token == "secret-value"
+        assert abs(stored.saved_at - time.time()) < 5
+        assert "secret-value" not in repr(stored)
+
+
+async def test_recently_saved_token_is_reused_without_writing(fake, store):
+    _seed_saved(fake, store, saved_at=time.time() - 6 * DAY)
+    async with _rotating() as client:
+        for _ in range(3):  # Three new instances.
+            assert await _auth(store, client).get_access_token() == "access"
+    assert fake.enabled() == [1]
+    assert store.load_refresh_token() == "stored"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"saved_at": time.time() - 8 * DAY},
+        {"saved_at": time.time() + DAY},
+        {"saved_at": "yesterday"},
+        {"saved_at": True},
+        {},
+    ],
+)
+async def test_old_or_undated_token_is_replaced(fake, store, fields):
+    _seed_saved(fake, store, **fields)
+    async with _rotating() as client:
+        await _auth(store, client).get_access_token()
+        await _auth(store, client).get_access_token()
+    assert fake.enabled() == [2]
+    assert store.load_refresh_token() == "rotated"
+
+
+async def test_zero_interval_saves_every_rotation(fake, store):
+    store.save_refresh_token("stored")
+    async with _rotating() as client:
+        await _auth(store, client, onedrive_token_rotate_sec=0).get_access_token()
+    assert store.load_refresh_token() == "rotated"
+
+
+def test_rotation_interval_keeps_a_margin_below_ninety_days():
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, onedrive_token_rotate_sec=60 * DAY)
+
+
+async def test_sign_in_always_saves(fake, store):
+    store.save_refresh_token("stored")
+    async with _rotating() as client:
+        await _auth(store, client).exchange_code("code")
+    assert store.load_refresh_token() == "rotated"
+
+
+async def test_concurrent_callers_share_one_refresh(fake, store):
+    _seed_saved(fake, store)
+    calls: list[str] = []
+    async with _rotating(calls) as client:
+        auth = _auth(store, client)
+        tokens = await asyncio.gather(*(auth.get_access_token() for _ in range(6)))
+    assert tokens == ["access"] * 6
+    assert len(calls) == 1
+    assert fake.enabled() == [2]
+
+
+async def test_failed_shared_refresh_is_retried_by_the_next_caller(fake, store):
+    store.save_refresh_token("stored")
+    calls: list[str] = []
+    async with _rotating(calls, status=400) as client:
+        auth = _auth(store, client)
+        results = await asyncio.gather(*(auth.get_access_token() for _ in range(3)), return_exceptions=True)
+        assert all(isinstance(result, OneDriveError) for result in results)
+        assert len(calls) == 1
+        with pytest.raises(OneDriveError):
+            await auth.get_access_token()
+    assert len(calls) == 2
+
+
+async def test_cancelled_caller_does_not_cancel_the_shared_refresh(store):
+    store.save_refresh_token("stored")
+    async with _rotating() as client:
+        auth = _auth(store, client)
+        first = asyncio.create_task(auth.get_access_token())
+        second = asyncio.create_task(auth.get_access_token())
+        await asyncio.sleep(0)
+        first.cancel()
+        assert await second == "access"
+
+
+async def test_disconnect_during_refresh_stays_disconnected(fake, store):
+    _seed_saved(fake, store)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def exchange(request: httpx.Request) -> httpx.Response:
+        entered.set()
+        await release.wait()
+        return httpx.Response(200, json={"access_token": "access", "refresh_token": "rotated"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(exchange)) as client:
+        auth = _auth(store, client)
+        pending = asyncio.create_task(auth.get_access_token())
+        await entered.wait()
+        await auth.disconnect()
+        release.set()
+        with pytest.raises(NotAuthorizedError):
+            await pending
+        with pytest.raises(NotAuthorizedError):
+            await auth.get_access_token()
+    assert store.load_refresh_token() is None
+
+
+async def test_secret_manager_calls_leave_the_event_loop_free(fake, store):
+    store.save_refresh_token("stored")
+    threads: list[int] = []
+    access = fake.access_secret_version
+
+    def recording(**kwargs):
+        threads.append(threading.get_ident())
+        return access(**kwargs)
+
+    fake.access_secret_version = recording
+    async with _rotating() as client:
+        await _auth(store, client).get_access_token()
+    assert threads and threading.get_ident() not in threads

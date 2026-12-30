@@ -15,6 +15,25 @@ async def load_json(adapter: OneDriveAdapter, path: str, default: Any) -> tuple[
     return data, etag
 
 
+async def read_json(adapter: OneDriveAdapter, path: str, default: Any) -> Any:
+    """Load JSON in one download, for callers that will not write it back.
+
+    Skips the metadata lookup, so there is no eTag. Use ``load_json`` or
+    ``load_json_record`` before a conditional write.
+    """
+    started = time.perf_counter()
+    try:
+        try:
+            raw = await adapter.download_bytes(path)
+        except OneDriveError as exc:
+            if exc.status_code == 404:
+                return default
+            raise
+        return _parse_loaded_json(raw, path)
+    finally:
+        record_load_json(elapsed_ms(started))
+
+
 async def load_json_record(
     adapter: OneDriveAdapter,
     path: str,

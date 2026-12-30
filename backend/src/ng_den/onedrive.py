@@ -13,22 +13,34 @@ adapter can be verified without touching the real OneDrive.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import math
 import secrets
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 from urllib.parse import quote
 
 import httpx
 
-from ng_den.request_timing import elapsed_ms, record_graph_download, record_graph_metadata
+from ng_den.request_timing import (
+    elapsed_ms,
+    record_graph_download,
+    record_graph_metadata,
+    record_onedrive_token_stage,
+    record_onedrive_token_wait,
+)
 from ng_den.secret_versions import add_secret_version
 
 GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
 SIMPLE_UPLOAD_LIMIT = 4 * 1024 * 1024
 UPLOAD_CHUNK_SIZE = 10 * 320 * 1024  # must be a multiple of 320 KiB
+NOT_CONNECTED = "OneDrive is not connected yet. Visit /api/v1/auth/onedrive/login first."
+
+T = TypeVar("T")
 
 
 class OneDriveError(RuntimeError):
@@ -95,8 +107,41 @@ class DriveItem:
         }
 
 
+@dataclass(frozen=True)
+class StoredRefreshToken:
+    token: str
+    # Unix time the token was stored; None when unknown.
+    saved_at: float | None = None
+
+    def __repr__(self) -> str:
+        return f"StoredRefreshToken(saved_at={self.saved_at!r})"
+
+
+def _stored_token(data: Any) -> StoredRefreshToken | None:
+    if not isinstance(data, dict):
+        return None
+    token = data.get("refresh_token")
+    if not isinstance(token, str) or not token:
+        return None
+    saved_at = data.get("saved_at")
+    if isinstance(saved_at, bool) or not isinstance(saved_at, (int, float)) or not math.isfinite(saved_at):
+        saved_at = None
+    return StoredRefreshToken(token, None if saved_at is None else float(saved_at))
+
+
+def _token_payload(refresh_token: str | None) -> dict[str, Any]:
+    # Older backends read only "refresh_token" and ignore "saved_at".
+    if refresh_token is None:
+        return {"refresh_token": None}
+    return {"refresh_token": refresh_token, "saved_at": int(time.time())}
+
+
 class TokenStore(Protocol):
-    """Persistence interface for the owner's OneDrive refresh token."""
+    """Persistence interface for the owner's OneDrive refresh token.
+
+    A store may also offer ``load_stored_token()`` to report when the token
+    was saved. Without it every rotation is saved.
+    """
 
     def load_refresh_token(self) -> str | None: ...
     def save_refresh_token(self, refresh_token: str) -> None: ...
@@ -113,16 +158,19 @@ class FileTokenStore:
         self.path = path
 
     def load_refresh_token(self) -> str | None:
+        stored = self.load_stored_token()
+        return stored.token if stored else None
+
+    def load_stored_token(self) -> StoredRefreshToken | None:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
             return None
-        token = data.get("refresh_token")
-        return token if isinstance(token, str) and token else None
+        return _stored_token(data)
 
     def save_refresh_token(self, refresh_token: str) -> None:
         self.path.write_text(
-            json.dumps({"refresh_token": refresh_token}, indent=2),
+            json.dumps(_token_payload(refresh_token), indent=2),
             encoding="utf-8",
         )
 
@@ -147,6 +195,9 @@ class SecretManagerTokenStore:
     - ``roles/secretmanager.secretVersionAdder`` (write new version on rotation)
     - ``roles/secretmanager.secretVersionManager`` (list and destroy old versions)
     """
+
+    # Calls go over the network, so async callers run them in a thread.
+    blocking_io = True
 
     def __init__(
         self,
@@ -180,6 +231,10 @@ class SecretManagerTokenStore:
         return f"{self.secret_parent}/versions/latest"
 
     def load_refresh_token(self) -> str | None:
+        stored = self.load_stored_token()
+        return stored.token if stored else None
+
+    def load_stored_token(self) -> StoredRefreshToken | None:
         from google.api_core.exceptions import NotFound
 
         try:
@@ -195,11 +250,8 @@ class SecretManagerTokenStore:
             data = json.loads(raw)
         except json.JSONDecodeError:
             # Also accept a raw refresh-token string seeded manually in Secret Manager.
-            return raw
-        if isinstance(data, dict):
-            token = data.get("refresh_token")
-            return token if isinstance(token, str) and token else None
-        return None
+            return StoredRefreshToken(raw)
+        return _stored_token(data)
 
     def save_refresh_token(self, refresh_token: str) -> None:
         self._add_version(refresh_token)
@@ -209,7 +261,7 @@ class SecretManagerTokenStore:
         self._add_version(None)
 
     def _add_version(self, refresh_token: str | None) -> None:
-        payload = json.dumps({"refresh_token": refresh_token}).encode("utf-8")
+        payload = json.dumps(_token_payload(refresh_token)).encode("utf-8")
         add_secret_version(self._sm_client, self.secret_parent, payload)
 
     @property
@@ -227,6 +279,10 @@ class MicrosoftAuthService:
         self._state: str | None = None
         self._access_token: str | None = None
         self._access_token_expires_at: float = 0.0
+        self._refreshing: asyncio.Task[str] | None = None
+        self._store_lock = asyncio.Lock()
+        # Bumped by sign-in and disconnect, so an older refresh cannot undo them.
+        self._generation = 0
 
     @property
     def token_endpoint(self) -> str:
@@ -276,30 +332,103 @@ class MicrosoftAuthService:
             }
         )
         refresh_token = data.get("refresh_token")
-        if refresh_token:
-            self.token_store.save_refresh_token(refresh_token)
-        self._cache_access_token(data)
+        async with self._store_lock:
+            if refresh_token:
+                await self._store_call(self.token_store.save_refresh_token, refresh_token)
+            self._supersede_refresh()
+            self._cache_access_token(data)
         return {"connected": True, "hasRefreshToken": bool(refresh_token)}
+
+    async def disconnect(self) -> None:
+        async with self._store_lock:
+            await self._store_call(self.token_store.clear)
+            self._supersede_refresh()
+            self._access_token = None
+
+    def _supersede_refresh(self) -> None:
+        self._generation += 1
+        self._refreshing = None
 
     async def get_access_token(self) -> str:
         if self._access_token and time.time() < self._access_token_expires_at:
             return self._access_token
-        refresh_token = self.token_store.load_refresh_token()
-        if not refresh_token:
-            raise NotAuthorizedError(401, "OneDrive is not connected yet. Visit /api/v1/auth/onedrive/login first.")
-        data = await self._token_request(
-            {
-                "client_id": self.settings.ms_client_id,
-                "client_secret": self.settings.ms_client_secret,
-                "refresh_token": refresh_token,
-                "grant_type": "refresh_token",
-                "scope": " ".join(self.settings.scope_list),
-            }
-        )
-        # Microsoft may rotate the refresh token; always persist the newest one.
-        if data.get("refresh_token"):
-            self.token_store.save_refresh_token(data["refresh_token"])
-        return self._cache_access_token(data)
+        started = time.perf_counter()
+        loop = asyncio.get_running_loop()
+        task = self._refreshing
+        # Concurrent callers share one refresh, including its failure.
+        if task is None or task.done() or task.get_loop() is not loop:
+            task = loop.create_task(self._refresh_access_token())
+            task.add_done_callback(self._refresh_done)
+            self._refreshing = task
+        try:
+            # Shielded: one cancelled caller must not cancel the others.
+            return await asyncio.shield(task)
+        finally:
+            record_onedrive_token_wait(elapsed_ms(started))
+
+    def _refresh_done(self, task: asyncio.Task[str]) -> None:
+        if self._refreshing is task:
+            self._refreshing = None
+        if not task.cancelled():
+            task.exception()  # Mark retrieved even if every caller left.
+
+    async def _refresh_access_token(self) -> str:
+        generation = self._generation
+        started = time.perf_counter()
+        try:
+            stored = await self._store_call(self._load_stored_token)
+        finally:
+            record_onedrive_token_stage("load", elapsed_ms(started))
+        if stored is None:
+            raise NotAuthorizedError(401, NOT_CONNECTED)
+
+        started = time.perf_counter()
+        try:
+            data = await self._token_request(
+                {
+                    "client_id": self.settings.ms_client_id,
+                    "client_secret": self.settings.ms_client_secret,
+                    "refresh_token": stored.token,
+                    "grant_type": "refresh_token",
+                    "scope": " ".join(self.settings.scope_list),
+                }
+            )
+        finally:
+            record_onedrive_token_stage("exchange", elapsed_ms(started))
+
+        async with self._store_lock:
+            if generation != self._generation:
+                if self._access_token and time.time() < self._access_token_expires_at:
+                    return self._access_token
+                raise NotAuthorizedError(401, NOT_CONNECTED)
+            rotated = data.get("refresh_token")
+            if rotated and self._rotation_due(stored):
+                started = time.perf_counter()
+                try:
+                    await self._store_call(self.token_store.save_refresh_token, rotated)
+                finally:
+                    record_onedrive_token_stage("save", elapsed_ms(started))
+            return self._cache_access_token(data)
+
+    def _rotation_due(self, stored: StoredRefreshToken) -> bool:
+        """Microsoft issues a new refresh token on every use but keeps the old one valid."""
+        interval = float(getattr(self.settings, "onedrive_token_rotate_sec", 0) or 0)
+        if interval <= 0 or stored.saved_at is None:
+            return True
+        age = time.time() - stored.saved_at
+        return age < 0 or age >= interval
+
+    def _load_stored_token(self) -> StoredRefreshToken | None:
+        load = getattr(self.token_store, "load_stored_token", None)
+        if load is not None:
+            return load()
+        token = self.token_store.load_refresh_token()
+        return StoredRefreshToken(token) if token else None
+
+    async def _store_call(self, call: Callable[..., T], *args: Any) -> T:
+        if getattr(self.token_store, "blocking_io", False):
+            return await asyncio.to_thread(call, *args)
+        return call(*args)
 
 
 def _graph_path(path: str) -> str:

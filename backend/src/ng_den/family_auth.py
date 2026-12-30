@@ -12,7 +12,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 
 from ng_den.ids import new_id
-from ng_den.json_store import load_json_record, save_json
+from ng_den.json_store import load_json_record, read_json, save_json
 from ng_den.onedrive import ConflictError, OneDriveAdapter
 
 PASSWORD_HASHER = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
@@ -141,7 +141,7 @@ class RefreshSessionStore:
         await self._mutate(lambda data: self._record(data, jti, user_id, expires_at))
 
     async def is_active(self, jti: str, user_id: str) -> bool:
-        data, _ = await self._load()
+        data = await read_json(self.adapter, self.path, self._empty())
         if not isinstance(data, dict):
             return False
         session = (data.get("sessions") or {}).get(hash_jti(jti))
