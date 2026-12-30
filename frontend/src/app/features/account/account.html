@@ -2,11 +2,30 @@
   <p class="page-kicker">成員</p>
   <div class="title-row">
     <h1 class="page-title">我的</h1>
-    @if (auth.isAdmin()) {
-      <a class="admin-link" routerLink="/account/admin" aria-label="管理者模式" title="管理者模式">
-        <span class="material-symbols-outlined" aria-hidden="true">settings</span>
-      </a>
-    }
+    <div class="title-actions">
+      <p class="refresh-status" role="status">{{ refreshStatus() }}</p>
+      <button
+        type="button"
+        class="icon-action refresh"
+        [class.busy]="refreshing()"
+        [attr.aria-disabled]="refreshing()"
+        aria-label="重新整理"
+        title="重新整理"
+        (click)="refresh()"
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+      </button>
+      @if (auth.isAdmin()) {
+        <a
+          class="icon-action"
+          routerLink="/account/admin"
+          aria-label="管理者模式"
+          title="管理者模式"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+        </a>
+      }
+    </div>
   </div>
   @if (auth.member(); as member) {
     <div class="profile">

@@ -113,6 +113,18 @@ export class Catalog {
     return request;
   }
 
+  /** Runs the same check as `load()` and reports what happened. */
+  async refresh(): Promise<'updated' | 'unchanged' | 'failed'> {
+    const session = this.session;
+    const content = () => JSON.stringify([this.articlesState(), this.imagesState()]);
+    const before = content();
+    await this.load();
+    if (session !== this.session || this.errorState() || this.updateFailedState()) {
+      return 'failed';
+    }
+    return content() === before ? 'unchanged' : 'updated';
+  }
+
   articleById(id: string): CatalogItem | undefined {
     return this.articlesState().find((item) => item.id === id);
   }

@@ -123,6 +123,24 @@ describe('local-first reading', () => {
     expect(catalog.images()).toHaveLength(1);
   });
 
+  it('reports the outcome of a manual refresh', async () => {
+    let pending = catalog.refresh();
+    flushManifests(5);
+    await flushTagStats();
+    await expect(pending).resolves.toBe('unchanged');
+
+    pending = catalog.refresh();
+    flushManifests(6);
+    await flushTagStats();
+    get('/images-2026.json').flush({ revision: 6, items: [testItem('img_b', 'image', DAY_2)] });
+    await expect(pending).resolves.toBe('updated');
+
+    pending = catalog.refresh();
+    get('/family/manifest').error(new ProgressEvent('error'));
+    get('/private/manifest');
+    await expect(pending).resolves.toBe('failed');
+  });
+
   it('forgets the Catalog on sign-out and ignores late responses', async () => {
     const pending = catalog.load();
     auth.clearSession();
